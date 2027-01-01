@@ -26,10 +26,7 @@ export const INSTANT_ALWAYS_DEGRADED_FILTER_PARAMS: FilterParamKey[] = [
     'members',
     'donated',
     'author',
-    'timestampViz',
-    // Data API currently returns no snippet.imageUrl, so an unlocked images filter would always be empty.
-    // Move back to INSTANT_UNLOCKABLE_FILTER_PARAMS if the Data API starts returning it.
-    'images'
+    'timestampViz'
 ];
 
 /** Filters that unlock once the instant session is complete (all API pages fetched). */
@@ -39,7 +36,8 @@ export const INSTANT_UNLOCKABLE_FILTER_PARAMS: FilterParamKey[] = [
     'likes',
     'replied',
     'timestamp',
-    'sortFirst'
+    'sortFirst',
+    'images'
 ];
 
 /** Filters that need the full local archive — not supported by YouTube searchTerms alone. */

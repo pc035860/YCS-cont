@@ -30,6 +30,19 @@
   font-size: 0.9em;
 }
 
+.ycs-comment__main-text .ycs-comment-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(228px, 100%);
+  max-height: 128px;
+  object-fit: contain;
+}
+
+.ycs-comment__main-text .ycs-comment-image-wrapper {
+  display: block;
+}
+
 html[dark='true'] .ycs-app,
 html[dark] .ycs-app {
   color: #fff;

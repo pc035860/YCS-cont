@@ -17,7 +17,8 @@ const BUTTON_LABELS: Record<string, string> = {
 
 const BUTTON_PREFIX_HTML: Record<string, string> = {
     ycs_btn_heart: '<span class="ycs-creator-heart_icon">❤</span>',
-    ycs_btn_verified: '<span class="ycs-creator-verified_icon">✔</span>'
+    ycs_btn_verified: '<span class="ycs-creator-verified_icon">✔</span>',
+    ycs_btn_images: '<span class="ycs-creator-gif_icon">🖼️</span>'
 };
 
 interface ButtonState {

@@ -134,12 +134,10 @@ export function formatCommentRuns(runs: any[] | undefined, currentVideoId: strin
             } else if (wrapTryCatch(() => (partTextComment as any).attachment?.image?.isImage)) {
                 const image: any = wrapTryCatch(() => (partTextComment as any).attachment.image);
                 const url = image?.url || '';
-                const width = image?.width || 24;
-                const height = image?.height || 24;
                 const margin = image?.margin || { left: 0, right: 0 };
                 const style = `display: block; margin-left: ${margin.left || 0}px; margin-right: ${margin.right || 0}px;`;
                 const alt = text || '';
-                renderFullTextComment += `<div class="ycs-comment-image-wrapper"><img src="${safeUrl(url)}" alt="${encode(alt)}" title="${encode(alt)}" width="${width}" height="${height}" style="${style}" class="ycs-attachment ycs-comment-image"></div>`;
+                renderFullTextComment += `<div class="ycs-comment-image-wrapper"><img src="${safeUrl(url)}" alt="${encode(alt)}" title="${encode(alt)}" style="${style}" class="ycs-attachment ycs-comment-image"></div>`;
             } else if (wrapTryCatch(() => (partTextComment as any).attachment?.image)) {
                 const image: any = wrapTryCatch(() => (partTextComment as any).attachment.image);
                 const url = image?.url || '';
@@ -448,21 +446,11 @@ export function generateCommentObjectFromFW(params: {
             const source = sources[sources.length - 1];
             const attachmentUrl = wrapTryCatch(() => source.url);
             if (attachmentUrl) {
-                const sourceWidth = Number(wrapTryCatch(() => source.width) || surfaceAttachment.width);
-                const sourceHeight = Number(wrapTryCatch(() => source.height) || surfaceAttachment.height);
-                const hasValidDimensions =
-                    Number.isFinite(sourceWidth) &&
-                    Number.isFinite(sourceHeight) &&
-                    sourceWidth > 0 &&
-                    sourceHeight > 0;
-                const scale = hasValidDimensions ? Math.min(228 / sourceWidth, 128 / sourceHeight, 1) : 1;
                 runs.push({
                     attachment: {
                         image: {
                             url: attachmentUrl,
-                            isImage: true,
-                            width: hasValidDimensions ? Math.round(sourceWidth * scale) : 24,
-                            height: hasValidDimensions ? Math.round(sourceHeight * scale) : 24
+                            isImage: true
                         }
                     }
                 });

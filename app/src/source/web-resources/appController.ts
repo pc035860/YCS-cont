@@ -162,7 +162,8 @@ import {
     FilterButtonRegistry,
     FilterParamKey,
     registerFilterButtons,
-    getDynamicFilterButtonConfigs
+    getDynamicFilterButtonConfigs,
+    updateSortIndicator
 } from './ui/filters';
 import { registerCommentInteractions } from './ui/commentInteractions';
 import type { CommentInteractionsDeps } from './ui/commentInteractions';
@@ -227,6 +228,18 @@ const getSortableButtonIds = (): string[] => {
     }
 
     return FILTER_BUTTONS.filter((config) => config.supportsSort).map((config) => config.elementId);
+};
+
+const resetSortIndicators = (): void => {
+    for (const id of getSortableButtonIds()) {
+        const button = document.getElementById(id) as HTMLElement | null;
+        if (!button) continue;
+
+        button.dataset.sort = 'newest';
+        button.dataset.sortChat = 'newest';
+        button.dataset.sortTrp = 'newest';
+        updateSortIndicator(button, 'newest');
+    }
 };
 
 const parseSortOrder = (value: string | undefined): SortOrder | undefined => {
@@ -1522,6 +1535,7 @@ export function initApp(): void {
                 const clearHandler = () => {
                     try {
                         setActiveFilterByElement(null);
+                        resetSortIndicators();
 
                         state = resetSearchCounts(state);
                         clearInstantSessionUi({ clearResultsDom: true });
@@ -2096,6 +2110,7 @@ export function initApp(): void {
                             btnSearch?.click();
                         });
                     } else if (elSearchRes) {
+                        resetSortIndicators();
                         if (activeParam) {
                             // Instant mode: an empty query mismatches the session query, so
                             // re-running the filter would re-degrade it into the upgrade modal —
