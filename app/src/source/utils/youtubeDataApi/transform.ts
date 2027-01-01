@@ -245,9 +245,8 @@ function formatRunsToText(runs: CommentRun[]): { fullText: string; renderFullTex
             renderFullText += `<a class="ycs-comment-link" href="${url}" target="_blank" rel="noopener">${encode(text)}</a>`;
         } else if (run.attachment?.image?.url) {
             const image = run.attachment.image;
-            const width = image.width || 24;
-            const height = image.height || 24;
-            renderFullText += `<span class="${image.isImage ? 'ycs-comment-image-wrapper' : ''}"><img src="${safeUrl(image.url)}" alt="${encode(text)}" title="${encode(text)}" width="${width}" height="${height}" style="margin-left: 2px; margin-right: 2px;" class="${image.isImage ? 'ycs-attachment ycs-comment-image' : 'ycs-attachment'}"></span>`;
+            const dimensions = image.width && image.height ? ` width="${image.width}" height="${image.height}"` : '';
+            renderFullText += `<div class="ycs-comment-image-wrapper"><img src="${safeUrl(image.url)}" alt="${encode(text)}" title="${encode(text)}"${dimensions} style="display: block; margin-left: 0; margin-right: 0;" class="ycs-attachment ycs-comment-image"></div>`;
         } else {
             renderFullText += encode(text);
         }

@@ -142,7 +142,7 @@ test('generateCommentObjectFromFW populates author metadata and counts', () => {
     );
 });
 
-test('generateCommentObjectFromFW extracts image attachment and scales its dimensions', () => {
+test('generateCommentObjectFromFW extracts image attachment without display dimensions', () => {
     const comment = generateCommentObjectFromFW({
         commentId: 'comment-with-image',
         update: { properties: { content: { content: 'An image' } }, author: {} },
@@ -163,9 +163,7 @@ test('generateCommentObjectFromFW extracts image attachment and scales its dimen
     const imageRun = comment.commentRenderer.contentText.runs.find((run: any) => run?.attachment?.image?.isImage);
     assert.deepStrictEqual(imageRun?.attachment?.image, {
         url: 'https://example.com/large.webp',
-        isImage: true,
-        width: 228,
-        height: 114
+        isImage: true
     });
 });
 

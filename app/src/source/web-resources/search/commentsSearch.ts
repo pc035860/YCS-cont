@@ -221,6 +221,26 @@ export function runSearchOnComments(
             agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
             matches
         );
+        if (resultSearch.length > 0) {
+            sortByLoadOrderOrPublishedDate(resultSearch, preferPublishedAtOrder);
+
+            let sortOrder = param.sortOrder ?? context.sortOrders.comments['ycs_btn_images'];
+            if (sortOrder === undefined && trimmedQuery) {
+                resultSearch = searchWithinSubset(resultSearch, options, trimmedQuery);
+                sortOrder = 'newest';
+            }
+
+            const resolvedOrder = ensureSortOrder(sortOrder);
+            if (resolvedOrder === 'oldest') {
+                resultSearch = Array.from(resultSearch).reverse();
+            }
+
+            updateButtonState(
+                'ycs_btn_images',
+                resolvedOrder,
+                resolvedOrder === 'oldest' ? 'Shows images in comments (Oldest)' : 'Shows images in comments (Newest)'
+            );
+        }
     } else if (param.links) {
         const agg = applyFilters(comments, [createLinksFilter(true)]);
         resultSearch = applyTextMatches(

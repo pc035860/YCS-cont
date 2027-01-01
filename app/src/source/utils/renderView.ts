@@ -1242,7 +1242,8 @@ function generateFilterButtonHTML(buttonId: string): string {
         },
         ycs_btn_images: {
             name: 'images',
-            title: 'Show comments and replies with images',
+            title: 'Show comments and replies with images (Newest)',
+            dataSort: 'newest',
             icon: '<span class="ycs-creator-gif_icon">🖼️</span>'
         },
         ycs_btn_likes: {
