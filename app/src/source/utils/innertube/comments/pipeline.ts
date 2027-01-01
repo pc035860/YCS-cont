@@ -134,10 +134,13 @@ export function formatCommentRuns(runs: any[] | undefined, currentVideoId: strin
             } else if (wrapTryCatch(() => (partTextComment as any).attachment?.image?.isImage)) {
                 const image: any = wrapTryCatch(() => (partTextComment as any).attachment.image);
                 const url = image?.url || '';
+                // Without dimensions, style.css sizes the image; a fallback size here would win over it.
+                const dimensions =
+                    image?.width && image?.height ? ` width="${image.width}" height="${image.height}"` : '';
                 const margin = image?.margin || { left: 0, right: 0 };
                 const style = `display: block; margin-left: ${margin.left || 0}px; margin-right: ${margin.right || 0}px;`;
                 const alt = text || '';
-                renderFullTextComment += `<div class="ycs-comment-image-wrapper"><img src="${safeUrl(url)}" alt="${encode(alt)}" title="${encode(alt)}" style="${style}" class="ycs-attachment ycs-comment-image"></div>`;
+                renderFullTextComment += `<div class="ycs-comment-image-wrapper"><img src="${safeUrl(url)}" alt="${encode(alt)}" title="${encode(alt)}"${dimensions} style="${style}" class="ycs-attachment ycs-comment-image"></div>`;
             } else if (wrapTryCatch(() => (partTextComment as any).attachment?.image)) {
                 const image: any = wrapTryCatch(() => (partTextComment as any).attachment.image);
                 const url = image?.url || '';
@@ -446,11 +449,23 @@ export function generateCommentObjectFromFW(params: {
             const source = sources[sources.length - 1];
             const attachmentUrl = wrapTryCatch(() => source.url);
             if (attachmentUrl) {
+                // Take width and height from the same object, so the ratio stays right.
+                const sized = [source, surfaceAttachment].find(
+                    (candidate: any) => Number(candidate.width) > 0 && Number(candidate.height) > 0
+                );
+                // Same 228x128 limit as .ycs-comment-image in style.css.
+                const scale = sized ? Math.min(228 / sized.width, 128 / sized.height, 1) : 1;
                 runs.push({
                     attachment: {
                         image: {
                             url: attachmentUrl,
-                            isImage: true
+                            isImage: true,
+                            ...(sized
+                                ? {
+                                      width: Math.round(sized.width * scale),
+                                      height: Math.round(sized.height * scale)
+                                  }
+                                : {})
                         }
                     }
                 });

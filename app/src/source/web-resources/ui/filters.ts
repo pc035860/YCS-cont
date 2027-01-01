@@ -95,6 +95,21 @@ export function updateSortIndicator(button: HTMLElement, order: SortOrder): void
     button.innerHTML = `${baseLabel} ${icon}`;
 }
 
+/** Put a sortable button back to newest-first: datasets, arrow and tooltip. */
+export function resetSortButton(button: HTMLElement): void {
+    for (const key of SORT_DATASET_KEYS) {
+        button.dataset[key] = 'newest';
+    }
+    updateSortIndicator(button, 'newest');
+
+    button.title = button.title.replace('(Oldest)', '(Newest)');
+    // While instant mode degrades the button, its own title is kept here (see setDegraded).
+    const nativeTitle = button.dataset.ycsNativeTitle;
+    if (nativeTitle) {
+        button.dataset.ycsNativeTitle = nativeTitle.replace('(Oldest)', '(Newest)');
+    }
+}
+
 export function toggleFilter(button: HTMLElement, supportsSort: boolean, wasActive: boolean): SortOrder | undefined {
     if (!supportsSort) {
         return undefined;

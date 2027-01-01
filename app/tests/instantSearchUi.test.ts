@@ -38,6 +38,7 @@ import {
     DEGRADED_EXTENDED_SEARCH_ID,
     DEGRADED_OPEN_COMMENTS_WINDOW_ID
 } from '../src/source/web-resources/search/instantSearchUi';
+import { resetSortButton } from '../src/source/web-resources/ui/filters';
 import type { InstantDegradedAction } from '../src/source/web-resources/search/instantSearchUi';
 import type { FilterParamKey } from '../src/source/web-resources/ui/filters';
 import type { CommentItem } from '../src/source/utils/interfaces/i_types';
@@ -785,4 +786,44 @@ test('buildInstantExportTitleSuffix truncates long queries inside the tag', () =
     const out = buildInstantExportTitleSuffix(long);
     // Wrapping ` - search '` + 50 x's + `'` = 12 + 50 + 1 = 63 chars total.
     assert.equal(out, " - search '" + 'x'.repeat(50) + "'");
+});
+
+test('resetSortButton: restores the newest arrow, sort datasets and tooltip', () => {
+    const dom = new JSDOM(
+        '<button id="ycs_btn_images" title="Shows images in comments (Oldest)" data-sort="oldest" data-sort-chat="oldest" data-sort-trp="oldest">Images</button>'
+    );
+    (globalThis as any).document = dom.window.document;
+
+    try {
+        const button = dom.window.document.getElementById('ycs_btn_images') as HTMLElement;
+        resetSortButton(button);
+
+        assert.equal(button.title, 'Shows images in comments (Newest)');
+        assert.equal(button.dataset.sort, 'newest');
+        assert.equal(button.dataset.sortChat, 'newest');
+        assert.equal(button.dataset.sortTrp, 'newest');
+        assert.ok(button.querySelector('.bi-sort-down'));
+        assert.equal(button.querySelector('.bi-sort-up'), null);
+    } finally {
+        delete (globalThis as any).document;
+    }
+});
+
+test('resetSortButton: a degraded button shows the newest tooltip once it unlocks', () => {
+    const dom = new JSDOM(
+        '<button id="ycs_btn_images" title="Shows images in comments (Oldest)" data-sort="oldest">Images</button>'
+    );
+    (globalThis as any).document = dom.window.document;
+
+    try {
+        const button = dom.window.document.getElementById('ycs_btn_images') as HTMLElement;
+        syncInstantDegradedControls(true);
+        resetSortButton(button);
+        assert.equal(button.title, 'Needs all comments loaded — click to load');
+
+        syncInstantDegradedControls(true, { sessionComplete: true });
+        assert.equal(button.title, 'Shows images in comments (Newest)');
+    } finally {
+        delete (globalThis as any).document;
+    }
 });
