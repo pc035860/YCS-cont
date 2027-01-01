@@ -163,7 +163,7 @@ import {
     FilterParamKey,
     registerFilterButtons,
     getDynamicFilterButtonConfigs,
-    updateSortIndicator
+    resetSortButton
 } from './ui/filters';
 import { registerCommentInteractions } from './ui/commentInteractions';
 import type { CommentInteractionsDeps } from './ui/commentInteractions';
@@ -233,12 +233,7 @@ const getSortableButtonIds = (): string[] => {
 const resetSortIndicators = (): void => {
     for (const id of getSortableButtonIds()) {
         const button = document.getElementById(id) as HTMLElement | null;
-        if (!button) continue;
-
-        button.dataset.sort = 'newest';
-        button.dataset.sortChat = 'newest';
-        button.dataset.sortTrp = 'newest';
-        updateSortIndicator(button, 'newest');
+        if (button) resetSortButton(button);
     }
 };
 

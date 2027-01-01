@@ -21,7 +21,7 @@ If implementation deviates from this spec without an explicit requirement change
 
 ### 2.2 FilterButton List
 
-- Sortable (re-click can toggle `newest/oldest`): `timestamps`, `author`, `heart`, `verified`, `links`, `members`, `donated`, `sortFirst`, `quickChat`, `quickTranscript`
+- Sortable (re-click can toggle `newest/oldest`): `timestamps`, `author`, `heart`, `verified`, `links`, `images`, `members`, `donated`, `sortFirst`, `quickChat`, `quickTranscript`
 - Non-sortable: `timestampViz`, `likes`, `replied`, `random`
 
 ### 2.3 State Symbols
@@ -92,11 +92,12 @@ If implementation deviates from this spec without an explicit requirement change
 
 1. Clear `Q` first
 2. Branch:
-   - `F != none` (full-cache mode): keep current filter and trigger one Search via `requestAnimationFrame` (re-search with empty query)
+   - `F != none` (full-cache mode): keep current filter and its sort order, and trigger one Search via `requestAnimationFrame` (re-search with empty query)
    - `F != none` (instant mode — active instant session or instant browse mode): clear the filter **and** the search together; clear result area and set summary text to `Search cleared`. Re-running the filter with an empty query would mismatch the session query and re-degrade it into the upgrade modal (Section 12.4), which is not a meaningful outcome for a clear action — so the filter is dropped instead. **No upgrade modal may appear.**
    - `F == none`: do not search; clear result area and set summary text to `Search cleared`
-3. `SearchClearTextButton` becomes `hidden` immediately
-4. `FilterClearButton` becomes `hidden` immediately (if re-search runs, visibility is recalculated by formula)
+3. In the two branches that do not re-search, every sortable button resets to `newest` (sort order, arrow, and tooltip)
+4. `SearchClearTextButton` becomes `hidden` immediately
+5. `FilterClearButton` becomes `hidden` immediately (if re-search runs, visibility is recalculated by formula)
 
 ### 5.4 Press Enter in SearchTextInput
 
@@ -123,11 +124,12 @@ If implementation deviates from this spec without an explicit requirement change
 ### 6.3 Clear Filter (click `FilterClearButton`)
 
 1. Remove all active filters (`F -> none`)
-2. Reset search counts
-3. Branch:
+2. Reset every sortable button to `newest` (sort order, arrow, and tooltip)
+3. Reset search counts
+4. Branch:
    - `Q` is non-empty: trigger Search via `requestAnimationFrame` (preserve query, remove filter)
    - `Q` is empty: do not search; clear result area and set summary text to `Search cleared`
-4. `FilterClearButton` becomes `hidden` immediately
+5. `FilterClearButton` becomes `hidden` immediately
 
 ---
 
@@ -287,7 +289,7 @@ In instant mode, plain text search is fully supported. Filters fall into two tie
 
 **Conditionally unlocked** (work locally on the instant subset once the session is complete): `random`, `links`, `likes`, `replied`, `timestamp`, `sortFirst`, `images`.
 
-A session is **complete** when all of: session active, ≥1 result, and no `nextPageToken` remaining (single-page result, or every API page fetched via show-more). Unlocked filters then run **locally** over the instant result set — no API call — and `sortFirst`, `links`, `timestamp` order by `publishedAt` date instead of load order (Data API results are relevance-ordered, not load-ordered). `timestamp` only takes this date-order path when `sortTimestamp=false` (default); with `sortTimestamp=true` it still orders by the in-comment video timestamp, unaffected by this fix. This date-order fix is scoped to the instant local pipeline only (`preferPublishedAtOrder` opt-in in `commentsSearch.ts`): a full "Enable" Data API archive load shares the same transform (so it also carries `publishedAtMs`) but goes through the general `runSearch` path, which never opts in — its ordering, like full-archive Innertube ordering, is unchanged. Clearing an active filter on the same query also re-renders locally instead of re-hitting the API.
+A session is **complete** when all of: session active, ≥1 result, and no `nextPageToken` remaining (single-page result, or every API page fetched via show-more). Unlocked filters then run **locally** over the instant result set — no API call — and `sortFirst`, `links`, `images`, `timestamp` order by `publishedAt` date instead of load order (Data API results are relevance-ordered, not load-ordered). `timestamp` only takes this date-order path when `sortTimestamp=false` (default); with `sortTimestamp=true` it still orders by the in-comment video timestamp, unaffected by this fix. This date-order fix is scoped to the instant local pipeline only (`preferPublishedAtOrder` opt-in in `commentsSearch.ts`): a full "Enable" Data API archive load shares the same transform (so it also carries `publishedAtMs`) but goes through the general `runSearch` path, which never opts in — its ordering, like full-archive Innertube ordering, is unchanged. Clearing an active filter on the same query also re-renders locally instead of re-hitting the API.
 
 Unlockable filters **re-degrade** (upgrade modal on click) when: the session is incomplete (unfetched pages remain), the query text no longer matches the session query, or the session is cleared/reset.
 
@@ -333,7 +335,7 @@ Quota exceeded: show notify box `YouTube API quota exceeded. Instant search unav
 | Session state | CTA label | Tooltip |
 | --- | --- | --- |
 | Incomplete (more pages to fetch) | `Load all comments for filters & export` | *(none)* |
-| Complete (all pages fetched; 6 filters + export unlocked locally) | `Load all comments` | `For remaining filters` |
+| Complete (all pages fetched; 7 filters + export unlocked locally) | `Load all comments` | `For remaining filters` |
 
 The CTA click behavior is unchanged in both states — it always opens the full-archive load path
 (the always-degraded filters — heart/verified/members/donated/author — still need it; export runs

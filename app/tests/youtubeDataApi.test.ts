@@ -63,6 +63,8 @@ test('transformThreadToCommentItems: extracts valid image attachments', () => {
     assert.equal(renderer.contentText.runs[1].attachment.image.url, 'https://i.ytimg.com/comment.webp');
     assert.equal(renderer.contentText.runs[1].attachment.image.isImage, true);
     assert.ok(renderer.contentText.renderFullText.includes('ycs-comment-image'));
+    // The Data API gives no dimensions, so CSS sizes the image; a fallback size such as 24x24 would win over it.
+    assert.doesNotMatch(renderer.contentText.renderFullText, /\s(?:width|height)=/);
 });
 
 test('transformThreadToCommentItems: XSS - javascript URL in link should be blocked', () => {

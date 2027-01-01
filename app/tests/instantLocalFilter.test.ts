@@ -36,6 +36,14 @@ function makeComment(
     return item;
 }
 
+function makeImageComment(id: string, overrides: { publishedAtMs: number; index: number }): CommentItem {
+    const comment = makeComment(id, overrides);
+    comment.commentRenderer.contentText = {
+        runs: [{ text: '', attachment: { image: { url: `https://example.com/${id}.webp`, isImage: true } } }]
+    };
+    return comment;
+}
+
 function commentIds(items: Array<{ item: CommentItem }>): string[] {
     return items.map((entry) => entry.item.commentRenderer.commentId);
 }
@@ -148,6 +156,36 @@ test('runSearchOnComments: links filter keeps _index order without preferPublish
 
     const result = runSearchOnComments('', { links: true }, items, baseContext);
     assert.deepEqual(commentIds(result.results), ['a', 'b', 'c']);
+});
+
+test('runSearchOnComments: images filter sorts by publishedAtMs when preferPublishedAtOrder is set', () => {
+    const items = [
+        makeImageComment('a', { publishedAtMs: 1000, index: 0 }),
+        makeImageComment('b', { publishedAtMs: 3000, index: 1 }),
+        makeImageComment('c', { publishedAtMs: 2000, index: 2 })
+    ];
+
+    const newest = runSearchOnComments('', { images: true }, items, baseContext, { preferPublishedAtOrder: true });
+    assert.deepEqual(commentIds(newest.results), ['b', 'c', 'a']);
+
+    const oldest = runSearchOnComments('', { images: true, sortOrder: 'oldest' }, items, baseContext, {
+        preferPublishedAtOrder: true
+    });
+    assert.deepEqual(commentIds(oldest.results), ['a', 'c', 'b']);
+});
+
+test('runSearchOnComments: images filter keeps _index order without preferPublishedAtOrder (full-archive regression guard)', () => {
+    const items = [
+        makeImageComment('a', { publishedAtMs: 1000, index: 0 }),
+        makeImageComment('b', { publishedAtMs: 3000, index: 1 }),
+        makeImageComment('c', { publishedAtMs: 2000, index: 2 })
+    ];
+
+    const newest = runSearchOnComments('', { images: true }, items, baseContext);
+    assert.deepEqual(commentIds(newest.results), ['a', 'b', 'c']);
+
+    const oldest = runSearchOnComments('', { images: true, sortOrder: 'oldest' }, items, baseContext);
+    assert.deepEqual(commentIds(oldest.results), ['c', 'b', 'a']);
 });
 
 test('runSearchOnComments: timestamp filter sorts by publishedAtMs when preferPublishedAtOrder is set (instant unlock fix)', () => {

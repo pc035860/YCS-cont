@@ -142,7 +142,7 @@ test('generateCommentObjectFromFW populates author metadata and counts', () => {
     );
 });
 
-test('generateCommentObjectFromFW extracts image attachment without display dimensions', () => {
+test('generateCommentObjectFromFW extracts image attachment and scales its dimensions', () => {
     const comment = generateCommentObjectFromFW({
         commentId: 'comment-with-image',
         update: { properties: { content: { content: 'An image' } }, author: {} },
@@ -163,8 +163,50 @@ test('generateCommentObjectFromFW extracts image attachment without display dime
     const imageRun = comment.commentRenderer.contentText.runs.find((run: any) => run?.attachment?.image?.isImage);
     assert.deepStrictEqual(imageRun?.attachment?.image, {
         url: 'https://example.com/large.webp',
-        isImage: true
+        isImage: true,
+        width: 228,
+        height: 114
     });
+    // The rendered size reserves the space before the image loads.
+    const html = comment.commentRenderer.contentText.renderFullText;
+    assert.match(html, /<img [^>]*width="228" height="114"[^>]*class="ycs-attachment ycs-comment-image">/);
+});
+
+test('generateCommentObjectFromFW takes both image dimensions from the attachment when the source is missing one', () => {
+    const comment = generateCommentObjectFromFW({
+        commentId: 'comment-with-partial-size',
+        update: { properties: { content: { content: 'An image' } }, author: {} },
+        surfaceUpdate: {
+            imageAttachmentViewModel: {
+                commentImageAttachmentViewModel: {
+                    width: 200,
+                    height: 400,
+                    image: { sources: [{ url: 'https://example.com/partial.webp', width: 1000 }] }
+                }
+            }
+        }
+    });
+
+    const html = comment.commentRenderer.contentText.renderFullText;
+    assert.match(html, /width="64" height="128"/);
+});
+
+test('generateCommentObjectFromFW omits image dimensions when the source has none', () => {
+    const comment = generateCommentObjectFromFW({
+        commentId: 'comment-with-unsized-image',
+        update: { properties: { content: { content: 'An image' } }, author: {} },
+        surfaceUpdate: {
+            imageAttachmentViewModel: {
+                commentImageAttachmentViewModel: {
+                    image: { sources: [{ url: 'https://example.com/unsized.webp' }] }
+                }
+            }
+        }
+    });
+
+    const html = comment.commentRenderer.contentText.renderFullText;
+    assert.ok(html.includes('ycs-comment-image'));
+    assert.doesNotMatch(html, /\s(?:width|height)=/);
 });
 
 test('generateCommentObjectFromFW ignores image attachment with an empty sources array', () => {
