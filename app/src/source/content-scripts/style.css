@@ -1159,16 +1159,26 @@ html[dark] #ycs-search-result::-webkit-scrollbar-thumb:hover {
   min-width: 130px;
 }
 
-/* Separates the sort dropdown from the filter buttons */
+/* The line after the dropdown separates it from the filter buttons */
 .ycs-sort {
   margin-right: 5px;
-  padding-right: 6px;
-  border-right: 1px solid #ddd;
+  padding-right: 7px;
 }
 
-html[dark='true'] .ycs-sort,
-html[dark] .ycs-sort {
-  border-right-color: #3e3e3e;
+.ycs-sort::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 1px;
+  height: 22px; /* about 90% of the 24px button */
+  background: #ddd;
+  transform: translateY(-50%);
+}
+
+html[dark='true'] .ycs-sort::after,
+html[dark] .ycs-sort::after {
+  background: #3e3e3e;
 }
 
 .ycs-sort > button:disabled,
