@@ -133,7 +133,7 @@ Canonical behavior baseline doc: `app/docs/filter-search-behavior-regression-spe
 2. Transcript: player API → timedtext → `get_panel`; `get_transcript` removed (400). See `docs/transcript-loading.md`.
 3. Reply origin chain auto-expand via `autoExpandReplyContext` + `postBatchHook` (`ui/originChain.ts`); default off.
 4. Instant Search: Data API `searchTerms`; results in `remoteSearch`, never overwrite `state.comments` (spec §12).
-5. Sort dropdown: order is separate from filters; all comment ordering goes through `search/resultSort.ts` (spec §13).
+5. Sort dropdown: order is separate from filters; all comment ordering goes through `search/resultSort.ts`. It sits in the `filterButtons` setting (movable, can be off) but is not a filter: keep it out of `FILTER_BUTTONS` (spec §13).
 
 ---
 

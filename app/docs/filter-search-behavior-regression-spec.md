@@ -18,7 +18,7 @@ If implementation deviates from this spec without an explicit requirement change
 - `FilterButton`: `#ycs_btn_*` (excluding clear)
 - `FilterClearButton` (filter-area clear button): `#ycs_btn_clear`
 - Active filter marker: `.ycs_btn_active`
-- `SortDropdown`: `#ycs_sort_results` (menu `#ycs_sort_results_menu`), always first in `#ycs-btn-panel` (Section 13)
+- `SortDropdown`: `#ycs_sort_results` (menu `#ycs_sort_results_menu`) in `#ycs-btn-panel` (Section 13)
 
 ### 2.2 FilterButton List
 
@@ -456,7 +456,7 @@ Ties are broken newest first. Filter buttons label the start-of-video order of c
 4. Picking a non-default `S` with no filter and empty `Q` equals `sortFirst` + `S`.
 5. Picking a sort is an explicit search action like a filter click: it searches with the current `Q` and active filter. A quick filter keeps its forced type.
 6. `FilterClearButton` and a video change reset `S` to Default. `SearchClearTextButton` and new searches keep it.
-7. Rebuilding `#ycs-btn-panel` (settings change) keeps the dropdown first with its state.
+7. Rebuilding `#ycs-btn-panel` keeps the dropdown's state and puts it where the button list says (Section 13.6).
 
 ### 13.3 Where a Sort Does Not Apply
 
@@ -477,3 +477,12 @@ Never pretend to sort, and never hide results.
 ### 13.5 Keyboard
 
 `Tab` reaches the button; `Enter` / `Space` open the menu and pick an item; `↑` / `↓` move through available items; `Esc` closes. These keys must not reach YouTube's player shortcuts.
+
+### 13.6 Button List Setting
+
+The options page lists `Sort` (`SORT_BUTTON_ID`) together with the filter buttons, so users can move it or turn it off. It is not a filter: it has no `FILTER_BUTTONS` entry and never becomes the active filter.
+
+1. Default: first and enabled. A list saved by an older version gets `Sort` first and enabled, with every other entry unchanged; merging again adds nothing. "Reset to Default" restores it. Older versions skip the unknown id on the video page and list it by its raw id on the options page.
+2. The separator line shows only when the dropdown is the first visible item and a filter button follows it. Anywhere else the spacing equals that of the other buttons.
+3. The menu lines up with the dropdown's left edge, or with its right edge when it would otherwise leave the app.
+4. Turned off: the panel looks and behaves as if the dropdown did not exist. A sort that was picked when the setting takes effect resets to Default and the results on screen are re-ordered.

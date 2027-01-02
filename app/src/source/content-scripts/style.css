@@ -1159,13 +1159,22 @@ html[dark] #ycs-search-result::-webkit-scrollbar-thumb:hover {
   min-width: 130px;
 }
 
-/* The line after the dropdown separates it from the filter buttons */
+#ycs_sort_results_menu.ycs-menu-align-right {
+  right: 0;
+  left: auto;
+}
+
 .ycs-sort {
+  margin-right: 0;
+}
+
+/* When first in the row, a line separates the dropdown from the filter buttons */
+.ycs-sort--divided {
   margin-right: 5px;
   padding-right: 7px;
 }
 
-.ycs-sort::after {
+.ycs-sort--divided::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -1176,8 +1185,8 @@ html[dark] #ycs-search-result::-webkit-scrollbar-thumb:hover {
   transform: translateY(-50%);
 }
 
-html[dark='true'] .ycs-sort::after,
-html[dark] .ycs-sort::after {
+html[dark='true'] .ycs-sort--divided::after,
+html[dark] .ycs-sort--divided::after {
   background: #3e3e3e;
 }
 

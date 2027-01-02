@@ -9,8 +9,16 @@ import {
     planSortSearch,
     resolveSortScope
 } from '../src/source/web-resources/features/sortDropdown';
+import { SORT_BUTTON_ID, mergeFilterButtonsWithDefaults } from '../src/source/config/filterButtons';
+import { options } from '../src/source/config/options';
+import { loadFilterButtons } from '../src/source/utils/renderView';
 import { createState } from '../src/source/web-resources/state';
-import { registerFilterButtons } from '../src/source/web-resources/ui/filters';
+import {
+    FILTER_BUTTONS,
+    getDynamicFilterButtonConfigs,
+    registerFilterButtons
+} from '../src/source/web-resources/ui/filters';
+import type { FilterButtonSetting } from '../src/source/config/filterButtons';
 import type { SortDropdown, SortScope } from '../src/source/web-resources/features/sortDropdown';
 import type { SortMode } from '../src/source/web-resources/search/resultSort';
 import type { IParamSearch } from '../src/source/utils/interfaces/i_types';
@@ -67,25 +75,34 @@ test('describeSortButton: shows the sort in effect', () => {
     assert.equal(isSortModeAvailable('newest', chatScope), true);
 });
 
+/** A full stored list: the given ids enabled and in front, every other button off. */
+function buttons(...enabledIds: string[]): FilterButtonSetting[] {
+    return [
+        ...enabledIds.map((id) => ({ id, enabled: true })),
+        ...options.filterButtons.filter(({ id }) => !enabledIds.includes(id)).map(({ id }) => ({ id, enabled: false }))
+    ];
+}
+
 interface Harness {
     document: Document;
     dropdown: SortDropdown;
     button: HTMLButtonElement;
     picked: SortMode[];
+    disabledCalls(): number;
     setScope(scope: SortScope): void;
     press(key: string): void;
 }
 
 function withDropdown(run: (harness: Harness) => void): void {
-    const dom = new JSDOM(
-        '<div id="ycs-btn-panel"><button id="ycs_btn_links" title="Shows links (Oldest)" data-sort="oldest">Links</button></div>'
-    );
+    const dom = new JSDOM('<div class="ycs-app"><div class="ycs-app-main"><div id="ycs-btn-panel"></div></div></div>');
     const { document } = dom.window;
     (globalThis as any).document = document;
+    loadFilterButtons(buttons('ycs_sort_results', 'ycs_btn_links'));
 
     let mode: SortMode = 'default';
     let scope = allScope;
     const picked: SortMode[] = [];
+    let disabledCount = 0;
     const dropdown = createSortDropdown({
         getMode: () => mode,
         getShownScope: () => scope,
@@ -93,6 +110,11 @@ function withDropdown(run: (harness: Harness) => void): void {
         onSelect: (next) => {
             picked.push(next);
             mode = next;
+            dropdown.sync();
+        },
+        onDisabled: () => {
+            disabledCount += 1;
+            mode = 'default';
             dropdown.sync();
         },
         closeAllDropdowns: () => undefined,
@@ -106,6 +128,7 @@ function withDropdown(run: (harness: Harness) => void): void {
             dropdown,
             button: document.getElementById('ycs_sort_results') as HTMLButtonElement,
             picked,
+            disabledCalls: () => disabledCount,
             setScope: (next) => {
                 scope = next;
             },
@@ -119,21 +142,115 @@ function withDropdown(run: (harness: Harness) => void): void {
     }
 }
 
-test('sort dropdown: stays first and keeps its state when the filter panel is rebuilt', () => {
+test('button list: an older saved list gets Sort first and keeps the rest as it was', () => {
+    const saved = options.filterButtons
+        .filter(({ id }) => id !== SORT_BUTTON_ID)
+        .map(({ id }, i) => ({ id, enabled: i % 3 !== 0 }))
+        .reverse();
+
+    const upgraded = mergeFilterButtonsWithDefaults(saved, options.filterButtons);
+    assert.deepEqual(upgraded, [{ id: SORT_BUTTON_ID, enabled: true }, ...saved]);
+
+    const moved = [...saved, { id: SORT_BUTTON_ID, enabled: false }];
+    for (const list of [upgraded, moved]) {
+        assert.deepEqual(mergeFilterButtonsWithDefaults(structuredClone(list), options.filterButtons), list);
+    }
+});
+
+test('button list: Sort is not a filter', () => {
+    assert.equal(options.filterButtons[0].id, SORT_BUTTON_ID);
+    assert.ok(!FILTER_BUTTONS.some(({ elementId }) => elementId === SORT_BUTTON_ID));
+    assert.deepEqual(getDynamicFilterButtonConfigs(buttons(SORT_BUTTON_ID)), []);
+});
+
+test('sort dropdown: takes its place from the button list and keeps its state when the panel is rebuilt', () => {
     withDropdown(({ document, dropdown, button, picked }) => {
-        const panel = document.getElementById('ycs-btn-panel') as HTMLElement;
         button.click();
         dropdown.menu.querySelector<HTMLElement>('[data-value="likes"]')?.click();
         assert.deepEqual(picked, ['likes']);
 
-        panel.innerHTML = '<button id="ycs_btn_links" title="Shows links (Newest)">Links</button>';
+        loadFilterButtons(buttons('ycs_btn_links', SORT_BUTTON_ID, 'ycs_btn_random'));
         dropdown.mount();
 
-        assert.ok(panel.firstElementChild?.contains(button));
+        const order = Array.from(document.querySelectorAll('#ycs-btn-panel button')).map(({ id }) => id);
+        assert.deepEqual(order, ['ycs_btn_links', SORT_BUTTON_ID, 'ycs_btn_random', 'ycs_btn_clear']);
         assert.equal(button.textContent, 'Sort: Most liked ▾');
-        assert.equal(document.getElementById('ycs_btn_links')?.title, 'Shows links');
+        assert.equal(
+            document.getElementById('ycs_btn_links')?.title,
+            'Shows links in comments, replies, chat, video transcript'
+        );
         // Filter code finds the active filter through this class.
         assert.equal(document.querySelector('.ycs_btn_active'), null);
+    });
+});
+
+test('sort dropdown: has a separator only when first with a filter button after it', () => {
+    withDropdown(({ document, dropdown }) => {
+        const hasSeparator = (...ids: string[]): boolean => {
+            loadFilterButtons(buttons(...ids));
+            dropdown.mount();
+            return document.querySelector('.ycs-sort--divided') !== null;
+        };
+
+        assert.equal(hasSeparator(SORT_BUTTON_ID, 'ycs_btn_links'), true);
+        assert.equal(hasSeparator('ycs_btn_links', SORT_BUTTON_ID, 'ycs_btn_random'), false);
+        assert.equal(hasSeparator('ycs_btn_links', SORT_BUTTON_ID), false);
+        assert.equal(hasSeparator(SORT_BUTTON_ID), false);
+    });
+});
+
+test('sort dropdown: the menu opens toward the left when it would leave the clipped area', () => {
+    withDropdown(({ document, dropdown, button }) => {
+        const setRight = (element: Element | null, right: number): void => {
+            if (element) element.getBoundingClientRect = () => ({ right }) as DOMRect;
+        };
+        const opensLeft = (menuRight: number): boolean => {
+            setRight(dropdown.menu, menuRight);
+            button.click();
+            button.click();
+            return dropdown.menu.classList.contains('ycs-menu-align-right');
+        };
+        setRight(document.querySelector('.ycs-app'), 416);
+        setRight(document.querySelector('.ycs-app-main'), 400);
+
+        assert.equal(opensLeft(410), true);
+        assert.equal(opensLeft(400), false);
+    });
+});
+
+test('sort dropdown: a panel rebuild closes the open menu', () => {
+    withDropdown(({ dropdown, button }) => {
+        button.click();
+        assert.ok(dropdown.menu.classList.contains('show'));
+        loadFilterButtons(buttons('ycs_btn_links', SORT_BUTTON_ID));
+        dropdown.mount();
+        assert.equal(dropdown.menu.classList.contains('show'), false);
+    });
+});
+
+test('sort dropdown: turning it off leaves no trace and drops a picked sort', () => {
+    withDropdown(({ document, dropdown, button, disabledCalls }) => {
+        const panel = document.getElementById('ycs-btn-panel') as HTMLElement;
+        const turnOff = (): void => {
+            loadFilterButtons(buttons('ycs_btn_links'));
+            dropdown.mount();
+        };
+
+        turnOff();
+        assert.equal(disabledCalls(), 0);
+        assert.deepEqual(
+            Array.from(panel.children).map(({ id }) => id),
+            ['ycs_btn_links', 'ycs_btn_clear']
+        );
+
+        loadFilterButtons(buttons(SORT_BUTTON_ID, 'ycs_btn_links'));
+        dropdown.mount();
+        button.click();
+        dropdown.menu.querySelector<HTMLElement>('[data-value="likes"]')?.click();
+        turnOff();
+        assert.equal(disabledCalls(), 1);
+        assert.equal(panel.classList.contains('ycs-sort-overridden'), false);
+        assert.match(document.getElementById('ycs_btn_links')?.title ?? '', /\(Newest\)$/);
     });
 });
 
@@ -141,6 +258,7 @@ test('sort dropdown: hides button directions while a sort is picked and restores
     withDropdown(({ document, dropdown, button }) => {
         const panel = document.getElementById('ycs-btn-panel') as HTMLElement;
         const links = document.getElementById('ycs_btn_links') as HTMLElement;
+        links.dataset.sort = 'oldest';
         const pick = (mode: SortMode): void => {
             button.click();
             dropdown.menu.querySelector<HTMLElement>(`[data-value="${mode}"]`)?.click();
@@ -148,11 +266,11 @@ test('sort dropdown: hides button directions while a sort is picked and restores
 
         pick('longest');
         assert.ok(panel.classList.contains('ycs-sort-overridden'));
-        assert.equal(links.title, 'Shows links');
+        assert.equal(links.title, 'Shows links in comments, replies, chat, video transcript');
 
         pick('default');
         assert.equal(panel.classList.contains('ycs-sort-overridden'), false);
-        assert.equal(links.title, 'Shows links (Oldest)');
+        assert.equal(links.title, 'Shows links in comments, replies, chat, video transcript (Oldest)');
         assert.equal(links.dataset.sort, 'oldest');
     });
 });

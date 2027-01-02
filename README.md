@@ -58,7 +58,7 @@ User-facing improvements added on top of the original YCS source (`sonigy/YCS`, 
 
 The original had four settings. There are now eighteen, including:
 
-- Drag-and-drop reordering and on/off toggles for every filter button
+- Drag-and-drop reordering and on/off toggles for every filter button and the sort dropdown
 - A cap on how many comments autoload fetches
 - Mount YCS in the sidebar instead of the main column, and optionally hide the Sidebar/Main toggle button
 - Start collapsed by default, with a separate setting for Shorts pages

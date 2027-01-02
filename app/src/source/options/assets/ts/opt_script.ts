@@ -1,5 +1,5 @@
 import { options } from '../../../config/options';
-import { mergeFilterButtonsWithDefaults } from '../../../config/filterButtons';
+import { mergeFilterButtonsWithDefaults, SORT_BUTTON_ID } from '../../../config/filterButtons';
 import { formatBytes } from '../../../utils/formatting';
 import { isNumeric } from '../../../utils/common';
 import { idb } from '../../../utils/libs';
@@ -416,6 +416,7 @@ window.onload = async (): Promise<void> => {
 
         const getButtonDisplayName = (buttonId: string): string => {
             const nameMap: Record<string, string> = {
+                [SORT_BUTTON_ID]: 'Sort',
                 ycs_btn_timestamps: 'Timestamps',
                 ycs_btn_timestamp_viz: 'Stamp Dist',
                 ycs_btn_author: 'Author',

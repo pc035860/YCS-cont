@@ -1,4 +1,6 @@
 import type { IParamSearch, ISelectedSearch } from '../../utils/interfaces/i_types';
+import { SORT_BUTTON_ID } from '../../config/filterButtons';
+import { SORT_SLOT_ID } from '../../utils/renderView';
 import { isSortSupported } from '../search/resultSort';
 import type { SortMode } from '../search/resultSort';
 import type { CountBuckets } from '../state';
@@ -28,7 +30,7 @@ export function resolveSortScope(type: ISelectedSearch, filter?: FilterParamKey,
 }
 
 /** Filters with an order of their own (shuffled pick, chart), which no sort can change. */
-function isSortlessFilter(filter?: FilterParamKey): boolean {
+export function isSortlessFilter(filter?: FilterParamKey): boolean {
     return filter === 'random' || filter === 'timestampViz';
 }
 
@@ -90,13 +92,18 @@ export interface SortDropdownDeps {
     /** Scope the next run would have: drives which menu items can be picked. */
     getNextScope: () => SortScope;
     onSelect: (mode: SortMode) => void;
+    /** The dropdown was turned off in the settings while a sort was picked. */
+    onDisabled: () => void;
     closeAllDropdowns: (except?: HTMLElement | null) => void;
     setMenuVisibility: (menu: HTMLElement | null, visible: boolean) => void;
 }
 
 export interface SortDropdown {
     menu: HTMLElement;
-    /** Put the dropdown first in the filter panel; call again whenever the panel is rebuilt. */
+    /**
+     * Put the dropdown in its slot; call again whenever the panel is rebuilt.
+     * The panel has no slot when the user has turned the dropdown off.
+     */
     mount: () => void;
     sync: () => void;
 }
@@ -106,7 +113,7 @@ export function createSortDropdown(deps: SortDropdownDeps): SortDropdown {
     wrap.className = 'ycs_dropdown_wrap ycs-sort';
 
     const button = document.createElement('button');
-    button.id = 'ycs_sort_results';
+    button.id = SORT_BUTTON_ID;
     button.type = 'button';
     button.className = 'ycs-btn-search ycs-title ycs_dropdown_trigger';
     button.setAttribute('aria-haspopup', 'menu');
@@ -164,6 +171,11 @@ export function createSortDropdown(deps: SortDropdownDeps): SortDropdown {
         syncMenu();
         deps.closeAllDropdowns(menu);
         deps.setMenuVisibility(menu, true);
+
+        menu.classList.remove('ycs-menu-align-right');
+        // Shorts clips at `.ycs-app-main`, inside the app's padding.
+        const limit = wrap.closest('.ycs-app-main')?.getBoundingClientRect().right ?? Infinity;
+        menu.classList.toggle('ycs-menu-align-right', menu.getBoundingClientRect().right > limit);
     };
 
     button.addEventListener('click', () => {
@@ -225,8 +237,18 @@ export function createSortDropdown(deps: SortDropdownDeps): SortDropdown {
     return {
         menu,
         mount: () => {
-            document.getElementById('ycs-btn-panel')?.prepend(wrap);
-            sync();
+            document.getElementById(SORT_SLOT_ID)?.replaceWith(wrap);
+            const next = wrap.nextElementSibling;
+            wrap.classList.toggle(
+                'ycs-sort--divided',
+                !wrap.previousElementSibling && !!next && next.id !== 'ycs_btn_clear'
+            );
+            if (isOpen()) deps.setMenuVisibility(menu, false);
+            if (!wrap.isConnected && deps.getMode() !== 'default') {
+                deps.onDisabled();
+            } else {
+                sync();
+            }
         },
         sync
     };

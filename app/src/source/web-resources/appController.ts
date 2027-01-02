@@ -57,7 +57,13 @@ import {
 } from './features/transcriptLoader';
 import { createCommentSortOrderSelector, CommentSortOrderSelectorDeps } from './features/commentSortOrderSelector';
 import { createTimestampVizHandler, TimestampVizDeps } from './features/timestampVizHandler';
-import { createSortDropdown, isSortingFilter, planSortSearch, resolveSortScope } from './features/sortDropdown';
+import {
+    createSortDropdown,
+    isSortingFilter,
+    isSortlessFilter,
+    planSortSearch,
+    resolveSortScope
+} from './features/sortDropdown';
 import type { SortScope } from './features/sortDropdown';
 import {
     downloadChatFile,
@@ -1546,6 +1552,14 @@ export function initApp(): void {
             getShownScope: () => lastRun?.scope ?? getNextSortScope(),
             getNextScope: getNextSortScope,
             onSelect: (mode) => void applySortMode(mode),
+            onDisabled: () => {
+                state = setSortMode(state, 'default');
+                sortDropdown.sync();
+                if (!lastRun || isSortlessFilter(lastRun.scope.filter)) return;
+                // The rebuilt panel has no active filter, so take the filter from the last run.
+                state = resetSearchCounts(state);
+                executeSearchBasedOnType(lastRun.param, lastRun.forceType, { reorderOnly: true });
+            },
             closeAllDropdowns: (except) => closeAllDropdowns(except),
             setMenuVisibility: (menu, visible) => setMenuVisibility(menu, visible)
         });
@@ -2253,7 +2267,7 @@ export function initApp(): void {
             menu.setAttribute('aria-hidden', visible ? 'false' : 'true');
 
             // Shorts clips the app to its own height, which can be shorter than an open menu.
-            const app = menu.closest('.ycs-app');
+            const app = getAppElement();
             const overflows =
                 visible && app && menu.getBoundingClientRect().bottom > app.getBoundingClientRect().bottom;
             app?.classList.toggle('ycs-menu-overflows', Boolean(overflows));
