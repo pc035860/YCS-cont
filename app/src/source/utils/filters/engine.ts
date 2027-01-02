@@ -1,3 +1,5 @@
+import { parseFormattedNumberToInt } from '../formatting';
+import type { CommentRenderer } from '../interfaces/i_types';
 import type { CommentItemLike, DerivedComment, FilterConfig, FilterResult } from './types';
 
 export function createFilter<T = any>(
@@ -7,6 +9,20 @@ export function createFilter<T = any>(
     options?: T
 ): FilterConfig<T> {
     return { id, name, enabled: true, filter, options };
+}
+
+function readCount(value: unknown): number {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+    return typeof value === 'string' ? parseFormattedNumberToInt(value) : 0;
+}
+
+/** Numeric like count; display strings such as "1.2K" are expanded, a missing count is 0. */
+export function readLikeCount(renderer?: Partial<CommentRenderer>): number {
+    return readCount(renderer?.likeCount ?? renderer?.voteCount?.simpleText ?? renderer?.likesForSort);
+}
+
+export function readReplyCount(renderer?: Partial<CommentRenderer>): number {
+    return readCount(renderer?.replyCount ?? renderer?.repliedForSort);
 }
 
 export function deriveComment(item: CommentItemLike): DerivedComment {
@@ -24,14 +40,12 @@ export function deriveComment(item: CommentItemLike): DerivedComment {
     const content = runs.map((r) => r?.text ?? '').join('');
     const author = commentRenderer?.authorText?.simpleText || commentRenderer?.authorText || '';
 
-    const rawLike = commentRenderer?.likesForSort ?? commentRenderer?.likeCount ?? 0;
-    const likeCount = Number(rawLike) || 0;
+    const likeCount = readLikeCount(commentRenderer);
     if (commentRenderer) {
         commentRenderer.likesForSort = likeCount;
     }
 
-    const rawReply = commentRenderer?.repliedForSort ?? commentRenderer?.replyCount ?? 0;
-    const replyCount = Number(rawReply) || 0;
+    const replyCount = readReplyCount(commentRenderer);
     if (commentRenderer) {
         commentRenderer.repliedForSort = replyCount;
     }

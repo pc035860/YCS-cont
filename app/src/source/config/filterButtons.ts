@@ -1,3 +1,6 @@
+/** Entry of the Sort dropdown in the button list. It is not a filter, so `FILTER_BUTTONS` has no such id. */
+export const SORT_BUTTON_ID = 'ycs_sort_results';
+
 export interface FilterButtonSetting {
     id: string;
     enabled: boolean;

@@ -58,7 +58,7 @@ Origin chain (parent-comment context for replies): `ui/originChain.ts` is the so
 ### 1) Search text clear vs filter clear are different operations
 
 - `#ycs_btn_search_clear_text` (input-side clear): clears text; with an active filter it re-runs search with empty query + same filter; with no filter it clears rendered results and shows "Search cleared". Instant-mode exception: with an active filter it clears filter **and** search together, with no re-run (an empty query would re-degrade the filter into the upgrade modal; see spec §5.3).
-- `#ycs_btn_clear` (filter clear): clears the active filter; with a query it re-runs search with the query preserved and no filter; with no query it clears rendered results and shows "Search cleared".
+- `#ycs_btn_clear` (filter clear): clears the active filter and resets the sort dropdown; with a query it re-runs search with the query preserved and no filter; with no query it clears rendered results and shows "Search cleared".
 
 Do not merge these semantics.
 
@@ -68,7 +68,9 @@ Input events only update clear-text button visibility. Search refresh happens on
 
 ### 3) Filter model is single-select
 
-Only one `.ycs_btn_active` at a time. Re-clicking sortable filters toggles `newest/oldest`; re-clicking non-sortable filters re-runs search but does not toggle-off.
+Only one `.ycs_btn_active` at a time. Re-clicking sortable filters toggles `newest/oldest`; re-clicking non-sortable filters re-runs search but does not toggle-off. While the sort dropdown is not on Default it owns the order, and re-clicking the active filter removes it instead (spec §13).
+
+`.ycs_btn_active` is looked up document-wide to find the active filter. Never put it on anything else, including the sort dropdown (`.ycs-sort-btn--active`).
 
 ### 4) Quick filters are force-type actions, not type selector changes
 
@@ -131,6 +133,7 @@ Canonical behavior baseline doc: `app/docs/filter-search-behavior-regression-spe
 2. Transcript: player API → timedtext → `get_panel`; `get_transcript` removed (400). See `docs/transcript-loading.md`.
 3. Reply origin chain auto-expand via `autoExpandReplyContext` + `postBatchHook` (`ui/originChain.ts`); default off.
 4. Instant Search: Data API `searchTerms`; results in `remoteSearch`, never overwrite `state.comments` (spec §12).
+5. Sort dropdown: order is separate from filters; all comment ordering goes through `search/resultSort.ts`. It sits in the `filterButtons` setting (movable, can be off) but is not a filter: keep it out of `FILTER_BUTTONS` (spec §13).
 
 ---
 

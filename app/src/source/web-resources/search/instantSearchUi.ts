@@ -180,9 +180,21 @@ function wrapInstantChipHtml(bodyHtml: string, sessionComplete = false): string 
     return `${buildInstantChipHtml()} ${bodyHtml} <span class="ycs-instant-load-all-wrap">· ${loadAllCtaHtml(sessionComplete)}</span>`;
 }
 
-export function buildInstantResultsStatusHtml(query: string, count: number, sessionComplete = false): string {
-    const trimmed = query.trim();
-    return wrapInstantChipHtml(`${count} matches for &quot;${escapeHtml(trimmed)}&quot;`, sessionComplete);
+/** Shown while a picked sort orders an incomplete session: unfetched matches may belong higher up. */
+export const INSTANT_PARTIAL_SORT_NOTE = 'only loaded matches are sorted';
+
+function withPartialSortNote(bodyHtml: string, sorted: boolean, sessionComplete: boolean): string {
+    return sorted && !sessionComplete ? `${bodyHtml} · ${INSTANT_PARTIAL_SORT_NOTE}` : bodyHtml;
+}
+
+export function buildInstantResultsStatusHtml(
+    query: string,
+    count: number,
+    sessionComplete = false,
+    sorted = false
+): string {
+    const body = `${count} matches for &quot;${escapeHtml(query.trim())}&quot;`;
+    return wrapInstantChipHtml(withPartialSortNote(body, sorted, sessionComplete), sessionComplete);
 }
 
 /**
@@ -191,8 +203,8 @@ export function buildInstantResultsStatusHtml(query: string, count: number, sess
  * comments. Takes the pre-formatted, filter-specific result text so all-mode labels
  * (e.g. "Links, found: N") stay intact.
  */
-export function buildInstantAllModeStatusHtml(combinedText: string, sessionComplete = false): string {
-    return wrapInstantChipHtml(escapeHtml(combinedText), sessionComplete);
+export function buildInstantAllModeStatusHtml(combinedText: string, sessionComplete = false, sorted = false): string {
+    return wrapInstantChipHtml(withPartialSortNote(escapeHtml(combinedText), sorted, sessionComplete), sessionComplete);
 }
 
 export function buildInstantStatusText(query: string, count: number): string {

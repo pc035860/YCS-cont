@@ -44,6 +44,7 @@ User-facing improvements added on top of the original YCS source (`sonigy/YCS`, 
 - **Instant Search** — searches via the YouTube Data API before the full comment archive finishes downloading, so you get results without waiting
 - Faster repeat searches through result caching
 - New filters: timestamp visualization, plus optional quick-jump buttons for chat and transcript
+- A sort dropdown (date, video time, likes, replies, length), in either direction, that works with every filter and text search, e.g. image comments by likes
 - Exact-match option for text highlighting
 - Timestamp comments can be sorted by video time instead of post time
 - A clear button on the search box, with clearing the text and clearing the filter kept as separate actions
@@ -57,7 +58,7 @@ User-facing improvements added on top of the original YCS source (`sonigy/YCS`, 
 
 The original had four settings. There are now eighteen, including:
 
-- Drag-and-drop reordering and on/off toggles for every filter button
+- Drag-and-drop reordering and on/off toggles for every filter button and the sort dropdown
 - A cap on how many comments autoload fetches
 - Mount YCS in the sidebar instead of the main column, and optionally hide the Sidebar/Main toggle button
 - Start collapsed by default, with a separate setting for Shorts pages

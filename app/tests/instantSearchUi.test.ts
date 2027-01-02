@@ -588,6 +588,14 @@ test('buildInstantAllModeStatusHtml: complete session shortens the CTA label and
     assert.doesNotMatch(html, /Load all comments for filters/);
 });
 
+test('instant status: a sorted incomplete session says only loaded matches are sorted', () => {
+    const note = 'only loaded matches are sorted';
+    assert.ok(buildInstantResultsStatusHtml('cat', 20, false, true).includes(note));
+    assert.ok(buildInstantAllModeStatusHtml('(All) Found: 20', false, true).includes(note));
+    assert.ok(!buildInstantResultsStatusHtml('cat', 20, true, true).includes(note));
+    assert.ok(!buildInstantResultsStatusHtml('cat', 20, false, false).includes(note));
+});
+
 test('buildInstantChipHtml renders the shared instant chip with SVG bolt, without the ⚡ emoji', () => {
     const html = buildInstantChipHtml();
     assert.match(html, /class="ycs-instant-chip"/);

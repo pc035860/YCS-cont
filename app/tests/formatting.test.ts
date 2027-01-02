@@ -77,6 +77,12 @@ test('parseFormattedNumber handles common formatting edge cases', () => {
     assert.equal(parseFormattedNumber('1 хил.').number, 1000);
     assert.equal(parseFormattedNumber('1 tūkst.').number, 1000);
     assert.equal(parseFormattedNumber('1 χιλ.').number, 1000);
+    assert.equal(parseFormattedNumber('1,2\u00A0k').number, 1200);
+    assert.equal(parseFormattedNumber('1,2\u00A0tys.').number, 1200);
+    assert.equal(parseFormattedNumber('12 t').number, 12_000);
+    assert.equal(parseFormattedNumber('1,2 Mio.').number, 1_200_000);
+    assert.equal(parseFormattedNumber('1.2 लाख').number, 120_000);
+    assert.equal(parseFormattedNumber('1.2K\u200F').number, 1200);
     assert.equal(parseFormattedNumber('1 hilj.').number, 1000);
     assert.equal(parseFormattedNumber('1 tis.').number, 1000);
     assert.equal(parseFormattedNumber('1 ming').number, 1000);

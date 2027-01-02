@@ -6,6 +6,7 @@ import { filterAllTrpVideoComments, filterLinksTrpVideoComments } from '../../ut
 import { ICommentsFuseResult, IParamSearch } from '../../utils/interfaces/i_types';
 import { wrapTryCatch } from '../../utils/common';
 import { getCommentsTrVideo, WebResourcesState } from '../state';
+import { sortTranscriptResults } from './resultSort';
 import { SearchContext } from './types';
 
 export interface SearchButtonState {
@@ -157,7 +158,7 @@ export function runSearch(
           )
         : null;
 
-    const buttonStates: Record<string, SearchButtonState> = {};
+    let buttonStates: Record<string, SearchButtonState> = {};
     let resultSearch: ICommentsFuseResult[] = [];
 
     const updateButtonState = (
@@ -309,6 +310,11 @@ export function runSearch(
                 'Transcript'
             );
         }
+    }
+
+    if (context.sort && context.sort.mode !== 'default') {
+        resultSearch = sortTranscriptResults(resultSearch, context.sort);
+        buttonStates = {};
     }
 
     const total = resultSearch.length;

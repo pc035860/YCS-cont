@@ -1,3 +1,5 @@
+import { SORT_BUTTON_ID } from './filterButtons';
+
 const options = {
     autoload: true,
     highlightText: true,
@@ -18,6 +20,7 @@ const options = {
     youtubeApiEnabled: true, // Enable Data API for full comment load (requires API key; independent of Instant)
     youtubeApiInstantSearch: true, // Instant searchTerms before load (requires API key; independent of Enable)
     filterButtons: [
+        { id: SORT_BUTTON_ID, enabled: true },
         { id: 'ycs_btn_timestamps', enabled: true },
         { id: 'ycs_btn_timestamp_viz', enabled: true },
         { id: 'ycs_btn_author', enabled: true },

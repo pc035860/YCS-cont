@@ -4,7 +4,7 @@ import { safeUrl } from '../utils/formatting';
 import { randomString, isShortsPage, isPostsPage, GlobalStore } from '../utils/common';
 import { markTextComment, getPiP } from '../utils/dom';
 import { options } from '../config/options';
-import { mergeFilterButtonsWithDefaults } from '../config/filterButtons';
+import { mergeFilterButtonsWithDefaults, SORT_BUTTON_ID } from '../config/filterButtons';
 import { buildCommentViewModels, buildChatMessageViewModels, buildTranscriptViewModels } from './viewModels';
 import type {
     CommentViewModel,
@@ -1197,8 +1197,16 @@ function renderLoadComments(
     }
 }
 
+/** Marks where the Sort dropdown goes; `createSortDropdown().mount()` replaces it. */
+export const SORT_SLOT_ID = 'ycs_sort_slot';
+
 // Generate HTML for a single button
 function generateFilterButtonHTML(buttonId: string): string {
+    if (buttonId === SORT_BUTTON_ID) {
+        return `
+        <span id="${SORT_SLOT_ID}"></span>`;
+    }
+
     const buttonConfigs: Record<
         string,
         { name: string; title: string; dataSort?: string; dataSortChat?: string; dataSortTrp?: string; icon?: string }

@@ -194,13 +194,19 @@
 
         <div class="ycs_filter_buttons_wrap">
           <div>
-            <label>Filter Buttons:</label>
+            <label>Filter and Sort Buttons:</label>
             <div class="ycs_description_option ycs_api_desc">
-              <p>Customize which filter buttons to show and their order on YouTube video pages.</p>
+              <p>Customize which buttons to show and their order on YouTube video pages.</p>
             </div>
           </div>
 
           <div class="ycs_filter_buttons_list" id="ycs_filter_buttons_list">
+            <div class="ycs_filter_button_item" draggable="true" data-button-id="ycs_sort_results">
+              <span class="ycs_drag_handle">⋮⋮</span>
+              <input type="checkbox" id="filter_opt_ycs_sort_results" checked />
+              <label for="filter_opt_ycs_sort_results">Sort</label>
+            </div>
+
             <div class="ycs_filter_button_item" draggable="true" data-button-id="ycs_btn_timestamps">
               <span class="ycs_drag_handle">⋮⋮</span>
               <input type="checkbox" id="filter_opt_timestamps" checked />
