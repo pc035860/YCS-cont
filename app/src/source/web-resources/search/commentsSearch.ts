@@ -17,10 +17,12 @@ import {
     createDonatedFilter,
     createChannelOwnerFilter
 } from '../../utils/filters/commentsAgg';
+import type { FilterConfig } from '../../utils/filters/types';
 import type { CommentItem, ICommentsFuseResult, IParamSearch } from '../../utils/interfaces/i_types';
 import { getComments } from '../state';
 import type { WebResourcesState } from '../state';
-import type { SearchContext } from './types';
+import { sortComments } from './resultSort';
+import type { SearchContext, SortOrder } from './types';
 import { GlobalStore } from '../../utils/common';
 
 export interface SearchButtonState {
@@ -114,33 +116,95 @@ export function runSearch(
     return runSearchOnComments(query, filters, getComments(state), context);
 }
 
-function getPublishedAtMs(entry: ICommentsFuseResult): number | undefined {
-    return (entry.item as CommentItem | undefined)?.commentRenderer?.publishedAtMs;
+interface SortableFilter {
+    param: keyof IParamSearch;
+    buttonId: string;
+    /** Button tooltip without its "(Newest)" / "(Oldest)" suffix. */
+    title: string;
+    label?: string;
+    /** Left out for `sortFirst`, which selects top-level comments instead of running a filter. */
+    filter?: FilterConfig;
 }
 
-/**
- * Sort by `_index` (load order) unless `preferPublishedAtOrder` is set AND the first item
- * carries `publishedAtMs`. `publishedAtMs` is populated for every YouTube Data API-sourced
- * comment (both Instant `searchTerms` results and a full "Enable" Data API archive load — see
- * `transformApiCommentToRenderer`), so presence alone cannot distinguish the two. Callers must
- * opt in explicitly: only the instant local filter pipeline (complete session) passes `true` —
- * `runSearch`'s general path (Innertube or Data-API full archive) never does, so full-archive
- * ordering is unchanged regardless of data source.
- */
-function sortByLoadOrderOrPublishedDate(list: ICommentsFuseResult[], preferPublishedAtOrder: boolean): void {
-    if (preferPublishedAtOrder && typeof getPublishedAtMs(list[0]) === 'number') {
-        list.sort((a, b) => (getPublishedAtMs(b) ?? 0) - (getPublishedAtMs(a) ?? 0));
-    } else {
-        list.sort((a, b) => (a.refIndex || 0) - (b.refIndex || 0));
+/** Filters whose button toggles newest/oldest, in the order `runSearchOnComments` checks them. */
+const SORTABLE_FILTERS: SortableFilter[] = [
+    {
+        param: 'images',
+        buttonId: 'ycs_btn_images',
+        title: 'Shows images in comments',
+        filter: createImagesFilter(true)
+    },
+    {
+        param: 'links',
+        buttonId: 'ycs_btn_links',
+        title: 'Shows links in comments, replies, chat, video transcript',
+        label: 'Links',
+        filter: createLinksFilter(true)
+    },
+    {
+        param: 'members',
+        buttonId: 'ycs_btn_members',
+        title: 'Show comments, replies, chat from channel members',
+        label: 'Members',
+        filter: createMemberFilter(true)
+    },
+    {
+        param: 'donated',
+        buttonId: 'ycs_btn_donated',
+        title: 'Show comments from users who have donated',
+        label: 'Donated',
+        filter: createDonatedFilter(true)
+    },
+    {
+        param: 'author',
+        buttonId: 'ycs_btn_author',
+        title: 'Show comments, replies, chat from the author',
+        label: 'Author',
+        filter: createChannelOwnerFilter(true)
+    },
+    {
+        param: 'heart',
+        buttonId: 'ycs_btn_heart',
+        title: 'Show comments and replies that the author likes',
+        filter: createCreatorHeartFilter(true)
+    },
+    {
+        param: 'verified',
+        buttonId: 'ycs_btn_verified',
+        title: 'Show comments, replies and chat from verified authors',
+        filter: createVerifiedFilter(true)
+    },
+    {
+        param: 'timestamp',
+        buttonId: 'ycs_btn_timestamps',
+        title: 'Show comments, replies, chat with time stamps',
+        label: 'Time stamps',
+        filter: createTimelineFilter(true)
+    },
+    {
+        param: 'sortFirst',
+        buttonId: 'ycs_btn_sort_first',
+        title: 'Show all comments, chat, video transcript sorted by date',
+        label: 'All'
     }
+];
+
+function getFirstTimestamp(entry: ICommentsFuseResult): number {
+    const runs = (entry.item as any).commentRenderer?.contentText?.runs ?? [];
+    for (const run of runs) {
+        if (run.navigationEndpoint?.watchEndpoint?.startTimeSeconds >= 0) {
+            return run.navigationEndpoint.watchEndpoint.startTimeSeconds * 1000;
+        }
+    }
+    return 0;
 }
 
 /**
  * Core search pipeline over an explicit comments array — extracted so the instant local
  * filter pipeline (complete instant session) can reuse it without a full WebResourcesState.
  *
- * `preferPublishedAtOrder` scopes the Data-API date-order fix (see `sortByLoadOrderOrPublishedDate`)
- * to the instant local pipeline only; defaults to `false` for the general `runSearch` path.
+ * `preferPublishedAtOrder` scopes the Data-API date-order fix (see `sortComments`) to the instant
+ * local pipeline only; defaults to `false` for the general `runSearch` path.
  */
 export function runSearchOnComments(
     query: string,
@@ -195,212 +259,38 @@ export function runSearchOnComments(
     const buttonStates: Record<string, SearchButtonState> = {};
     let resultSearch: ICommentsFuseResult[] = [];
 
-    const updateButtonState = (id: string, order: 'newest' | 'oldest', title: string, label?: string): void => {
-        buttonStates[id] = {
-            order,
-            title,
-            label
-        };
+    const sortMode = context.sortMode ?? 'default';
+    const sortOptions = { preferPublishedAtOrder };
+
+    const filterComments = (filter: FilterConfig): ICommentsFuseResult[] =>
+        applyTextMatches(
+            applyFilters(comments, [filter]).items.map((item) => ({
+                item: item as CommentItem,
+                refIndex: item._index ?? 0
+            })),
+            matches
+        );
+
+    /** Order set by a sortable filter's own newest/oldest toggle (Sort dropdown on Default). */
+    const sortByButton = (list: ICommentsFuseResult[], { param: key, buttonId }: SortableFilter): typeof list => {
+        const order: SortOrder | undefined = param.sortOrder ?? context.sortOrders.comments[buttonId];
+
+        if (key === 'timestamp' && GlobalStore?.sortTimestamp === true) {
+            const byVideoTime = [...list].sort((a, b) => getFirstTimestamp(a) - getFirstTimestamp(b));
+            return order === 'oldest' ? byVideoTime.reverse() : byVideoTime;
+        }
+
+        const sorted = sortComments(list, ensureSortOrder(order), sortOptions);
+        const useRelevance = order === undefined && trimmedQuery && (key === 'images' || key === 'links');
+        return useRelevance ? searchWithinSubset(sorted, options, trimmedQuery) : sorted;
     };
 
+    const sortableFilter = SORTABLE_FILTERS.find(({ param: key }) => param[key]);
+
     if (param.likes) {
-        const agg = applyFilters(comments, [createLikesFilter({})]);
-        resultSearch = applyTextMatches(
-            agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
-            matches
-        );
-        resultSearch.sort((a, b) => {
-            const likesA = (a.item as any)?.commentRenderer?.likesForSort || 0;
-            const likesB = (b.item as any)?.commentRenderer?.likesForSort || 0;
-            if (likesB !== likesA) return likesB - likesA;
-            return (a.refIndex || 0) - (b.refIndex || 0);
-        });
-    } else if (param.images) {
-        const agg = applyFilters(comments, [createImagesFilter(true)]);
-        resultSearch = applyTextMatches(
-            agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
-            matches
-        );
-        if (resultSearch.length > 0) {
-            sortByLoadOrderOrPublishedDate(resultSearch, preferPublishedAtOrder);
-
-            let sortOrder = param.sortOrder ?? context.sortOrders.comments['ycs_btn_images'];
-            if (sortOrder === undefined && trimmedQuery) {
-                resultSearch = searchWithinSubset(resultSearch, options, trimmedQuery);
-                sortOrder = 'newest';
-            }
-
-            const resolvedOrder = ensureSortOrder(sortOrder);
-            if (resolvedOrder === 'oldest') {
-                resultSearch = Array.from(resultSearch).reverse();
-            }
-
-            updateButtonState(
-                'ycs_btn_images',
-                resolvedOrder,
-                resolvedOrder === 'oldest' ? 'Shows images in comments (Oldest)' : 'Shows images in comments (Newest)'
-            );
-        }
-    } else if (param.links) {
-        const agg = applyFilters(comments, [createLinksFilter(true)]);
-        resultSearch = applyTextMatches(
-            agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
-            matches
-        );
-
-        if (resultSearch.length > 0) {
-            sortByLoadOrderOrPublishedDate(resultSearch, preferPublishedAtOrder);
-
-            let sortOrder = param.sortOrder ?? context.sortOrders.comments['ycs_btn_links'];
-            if (sortOrder === undefined && trimmedQuery) {
-                resultSearch = searchWithinSubset(resultSearch, options, trimmedQuery);
-                sortOrder = 'newest';
-            }
-
-            const resolvedOrder = ensureSortOrder(sortOrder);
-            if (resolvedOrder === 'oldest') {
-                resultSearch = Array.from(resultSearch).reverse();
-            }
-
-            updateButtonState(
-                'ycs_btn_links',
-                resolvedOrder,
-                resolvedOrder === 'oldest'
-                    ? 'Shows links in comments, replies, chat, video transcript (Oldest)'
-                    : 'Shows links in comments, replies, chat, video transcript (Newest)',
-                'Links'
-            );
-        }
-    } else if (param.members) {
-        const agg = applyFilters(comments, [createMemberFilter(true)]);
-        resultSearch = applyTextMatches(
-            agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
-            matches
-        );
-
-        if (resultSearch.length > 0) {
-            resultSearch.sort((a, b) => (a.refIndex || 0) - (b.refIndex || 0));
-
-            const resolvedOrder = ensureSortOrder(param.sortOrder ?? context.sortOrders.comments['ycs_btn_members']);
-            if (resolvedOrder === 'oldest') {
-                resultSearch = Array.from(resultSearch).reverse();
-            }
-
-            updateButtonState(
-                'ycs_btn_members',
-                resolvedOrder,
-                resolvedOrder === 'oldest'
-                    ? 'Show comments, replies, chat from channel members (Oldest)'
-                    : 'Show comments, replies, chat from channel members (Newest)',
-                'Members'
-            );
-        }
-    } else if (param.donated) {
-        const agg = applyFilters(comments, [createDonatedFilter(true)]);
-        resultSearch = applyTextMatches(
-            agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
-            matches
-        );
-
-        if (resultSearch.length > 0) {
-            resultSearch.sort((a, b) => (a.refIndex || 0) - (b.refIndex || 0));
-
-            const resolvedOrder = ensureSortOrder(param.sortOrder ?? context.sortOrders.comments['ycs_btn_donated']);
-            if (resolvedOrder === 'oldest') {
-                resultSearch = Array.from(resultSearch).reverse();
-            }
-
-            updateButtonState(
-                'ycs_btn_donated',
-                resolvedOrder,
-                resolvedOrder === 'oldest'
-                    ? 'Show comments from users who have donated (Oldest)'
-                    : 'Show comments from users who have donated (Newest)',
-                'Donated'
-            );
-        }
+        resultSearch = sortComments(filterComments(createLikesFilter({})), 'likes');
     } else if (param.replied) {
-        const agg = applyFilters(comments, [createRepliesFilter({ min: 1 })]);
-        resultSearch = applyTextMatches(
-            agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
-            matches
-        );
-        resultSearch.sort((a, b) => {
-            const repliedA = (a.item as any)?.commentRenderer?.repliedForSort || 0;
-            const repliedB = (b.item as any)?.commentRenderer?.repliedForSort || 0;
-            if (repliedB !== repliedA) return repliedB - repliedA;
-            return (a.refIndex || 0) - (b.refIndex || 0);
-        });
-    } else if (param.author) {
-        const agg = applyFilters(comments, [createChannelOwnerFilter(true)]);
-        resultSearch = applyTextMatches(
-            agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
-            matches
-        );
-
-        if (resultSearch.length > 0) {
-            resultSearch.sort((a, b) => (a.refIndex || 0) - (b.refIndex || 0));
-
-            const resolvedOrder = ensureSortOrder(param.sortOrder ?? context.sortOrders.comments['ycs_btn_author']);
-            if (resolvedOrder === 'oldest') {
-                resultSearch = Array.from(resultSearch).reverse();
-            }
-
-            updateButtonState(
-                'ycs_btn_author',
-                resolvedOrder,
-                resolvedOrder === 'oldest'
-                    ? 'Show comments, replies, chat from the author (Oldest)'
-                    : 'Show comments, replies, chat from the author (Newest)',
-                'Author'
-            );
-        }
-    } else if (param.heart) {
-        const agg = applyFilters(comments, [createCreatorHeartFilter(true)]);
-        resultSearch = applyTextMatches(
-            agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
-            matches
-        );
-
-        if (resultSearch.length > 0) {
-            resultSearch.sort((a, b) => (a.refIndex || 0) - (b.refIndex || 0));
-
-            const resolvedOrder = ensureSortOrder(param.sortOrder ?? context.sortOrders.comments['ycs_btn_heart']);
-            if (resolvedOrder === 'oldest') {
-                resultSearch = Array.from(resultSearch).reverse();
-            }
-
-            updateButtonState(
-                'ycs_btn_heart',
-                resolvedOrder,
-                resolvedOrder === 'oldest'
-                    ? 'Show comments and replies that the author likes (Oldest)'
-                    : 'Show comments and replies that the author likes (Newest)'
-            );
-        }
-    } else if (param.verified) {
-        const agg = applyFilters(comments, [createVerifiedFilter(true)]);
-        resultSearch = applyTextMatches(
-            agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
-            matches
-        );
-
-        if (resultSearch.length > 0) {
-            resultSearch.sort((a, b) => (a.refIndex || 0) - (b.refIndex || 0));
-
-            const resolvedOrder = ensureSortOrder(param.sortOrder ?? context.sortOrders.comments['ycs_btn_verified']);
-            if (resolvedOrder === 'oldest') {
-                resultSearch = Array.from(resultSearch).reverse();
-            }
-
-            updateButtonState(
-                'ycs_btn_verified',
-                resolvedOrder,
-                resolvedOrder === 'oldest'
-                    ? 'Show comments, replies and chat from verified authors (Oldest)'
-                    : 'Show comments, replies and chat from verified authors (Newest)'
-            );
-        }
+        resultSearch = sortComments(filterComments(createRepliesFilter({ min: 1 })), 'replies');
     } else if (param.random) {
         if (trimmedQuery) {
             const subset = Array.from(matches ?? []);
@@ -418,71 +308,17 @@ export function runSearchOnComments(
         } else {
             resultSearch = getRandomComment(comments) as ICommentsFuseResult[];
         }
-    } else if (param.timestamp) {
-        const agg = applyFilters(comments, [createTimelineFilter(true)]);
-        resultSearch = applyTextMatches(
-            agg.items.map((item) => ({ item, refIndex: (item as any)?._index ?? 0 })),
-            matches
-        );
+    } else if (sortableFilter) {
+        const { buttonId, title, label, filter } = sortableFilter;
+        const filtered = filter ? filterComments(filter) : applyTextMatches(filterNewestFirst(comments) || [], matches);
 
-        if (resultSearch.length > 0) {
-            if (GlobalStore?.sortTimestamp === true) {
-                resultSearch.sort((a, b) => {
-                    const getFirstTimestamp = (item: any): number => {
-                        const runs = item.commentRenderer?.contentText?.runs;
-                        if (runs && runs.length > 0) {
-                            for (const run of runs) {
-                                if (run.navigationEndpoint?.watchEndpoint?.startTimeSeconds >= 0) {
-                                    return run.navigationEndpoint.watchEndpoint.startTimeSeconds * 1000;
-                                }
-                            }
-                        }
-                        return 0;
-                    };
-                    return getFirstTimestamp(a.item) - getFirstTimestamp(b.item);
-                });
-            } else {
-                sortByLoadOrderOrPublishedDate(resultSearch, preferPublishedAtOrder);
-            }
-
-            const resolvedOrder = ensureSortOrder(param.sortOrder ?? context.sortOrders.comments['ycs_btn_timestamps']);
-            if (resolvedOrder === 'oldest') {
-                resultSearch = Array.from(resultSearch).reverse();
-            }
-
-            updateButtonState(
-                'ycs_btn_timestamps',
-                resolvedOrder,
-                resolvedOrder === 'oldest'
-                    ? 'Show comments, replies, chat with time stamps (Oldest)'
-                    : 'Show comments, replies, chat with time stamps (Newest)',
-                'Time stamps'
-            );
-        }
-    } else if (param.sortFirst) {
-        const newest = filterNewestFirst(comments) || [];
-        resultSearch = applyTextMatches(newest, matches);
-
-        if (resultSearch.length > 0) {
-            // Instant (Data API) results carry publishedAtMs and are relevance-ordered, not
-            // load-ordered; sort by actual publish date when present. See
-            // sortByLoadOrderOrPublishedDate for why this only applies when preferPublishedAtOrder
-            // is set (instant local pipeline), not to the general full-archive runSearch path.
-            sortByLoadOrderOrPublishedDate(resultSearch, preferPublishedAtOrder);
-
-            const resolvedOrder = ensureSortOrder(param.sortOrder ?? context.sortOrders.comments['ycs_btn_sort_first']);
-            if (resolvedOrder === 'oldest') {
-                resultSearch = Array.from(resultSearch).reverse();
-            }
-
-            updateButtonState(
-                'ycs_btn_sort_first',
-                resolvedOrder,
-                resolvedOrder === 'oldest'
-                    ? 'Show all comments, chat, video transcript sorted by date (Oldest)'
-                    : 'Show all comments, chat, video transcript sorted by date (Newest)',
-                'All'
-            );
+        if (sortMode !== 'default') {
+            // The button keeps its own newest/oldest state for when the dropdown returns to Default.
+            resultSearch = sortComments(filtered, sortMode, sortOptions);
+        } else if (filtered.length > 0) {
+            resultSearch = sortByButton(filtered, sortableFilter);
+            const order = ensureSortOrder(param.sortOrder ?? context.sortOrders.comments[buttonId]);
+            buttonStates[buttonId] = { order, title: `${title} (${order === 'oldest' ? 'Oldest' : 'Newest'})`, label };
         }
     } else {
         if (trimmedQuery) {
@@ -495,6 +331,10 @@ export function runSearchOnComments(
                 refIndex: index,
                 score: 0
             }));
+        }
+
+        if (sortMode !== 'default') {
+            resultSearch = sortComments(resultSearch, sortMode, sortOptions);
         }
     }
 

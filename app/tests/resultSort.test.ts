@@ -1,0 +1,221 @@
+import { strict as assert } from 'node:assert';
+import test from 'node:test';
+
+import { runSearchOnComments } from '../src/source/web-resources/search/commentsSearch';
+import { buildInstantSearchResult } from '../src/source/web-resources/search/instantCommentsSearch';
+import {
+    isSortSupported,
+    sortChatResults,
+    sortComments,
+    sortTranscriptResults
+} from '../src/source/web-resources/search/resultSort';
+import type { ChatItem, CommentItem, ICommentsFuseResult } from '../src/source/utils/interfaces/i_types';
+import type { SortMode } from '../src/source/web-resources/search/resultSort';
+import type { SearchContext, SortOrder } from '../src/source/web-resources/search/types';
+
+interface CommentOverrides {
+    likeCount?: number | string;
+    voteCount?: { simpleText: string };
+    likesForSort?: number;
+    replyCount?: number;
+    publishedAtMs?: number;
+    content?: string;
+    image?: boolean;
+    member?: boolean;
+}
+
+function makeComment(id: string, index: number, overrides: CommentOverrides = {}): CommentItem {
+    const { content = 'hello', image, member, ...renderer } = overrides;
+    return {
+        typeComment: 'C',
+        _index: index,
+        commentRenderer: {
+            commentId: id,
+            authorText: { simpleText: 'user' },
+            contentText: {
+                fullText: content,
+                runs: [
+                    { text: content },
+                    ...(image ? [{ attachment: { image: { url: 'https://example.com/a.webp', isImage: true } } }] : [])
+                ]
+            },
+            ...(member ? { sponsorCommentBadge: { sponsorCommentBadgeRenderer: { tooltip: 'Member' } } } : {}),
+            ...renderer
+        }
+    } as CommentItem;
+}
+
+function makeContext(sortMode?: SortMode, buttonOrders: Partial<Record<string, SortOrder>> = {}): SearchContext {
+    return {
+        sortMode,
+        extendedSearch: { enabled: false, title: false, main: false },
+        sortOrders: { comments: buttonOrders, chat: {}, transcript: {} }
+    };
+}
+
+function toEntries(items: CommentItem[]): ICommentsFuseResult[] {
+    return items.map((item) => ({ item, refIndex: item._index ?? 0 }));
+}
+
+function ids(results: ICommentsFuseResult[]): string[] {
+    return results.map((entry) => (entry.item as CommentItem).commentRenderer.commentId);
+}
+
+test('sortComments: orders by each criterion and breaks ties newest first', () => {
+    const entries = toEntries([
+        makeComment('old', 3, { likeCount: 5, replyCount: 2, content: 'aaaa' }),
+        makeComment('new', 0, { likeCount: 5, content: 'aa' }),
+        makeComment('mid', 1, { likeCount: 9, replyCount: 2, content: 'aaaa' }),
+        makeComment('none', 2, { content: '👍👍👍' })
+    ]);
+
+    assert.deepEqual(ids(sortComments(entries, 'newest')), ['new', 'mid', 'none', 'old']);
+    assert.deepEqual(ids(sortComments(entries, 'oldest')), ['old', 'none', 'mid', 'new']);
+    assert.deepEqual(ids(sortComments(entries, 'likes')), ['mid', 'new', 'old', 'none']);
+    assert.deepEqual(ids(sortComments(entries, 'replies')), ['mid', 'old', 'new', 'none']);
+    assert.deepEqual(ids(sortComments(entries, 'longest')), ['mid', 'old', 'none', 'new']);
+});
+
+test('sortComments: does not reorder the input list', () => {
+    const entries = toEntries([makeComment('a', 1, { likeCount: 1 }), makeComment('b', 0, { likeCount: 2 })]);
+    sortComments(entries, 'likes');
+    assert.deepEqual(ids(entries), ['a', 'b']);
+});
+
+test('sortComments: abbreviated like counts compare by value; a missing count goes last', () => {
+    const entries = toEntries([
+        makeComment('none', 0),
+        makeComment('999', 1, { likeCount: 999 }),
+        makeComment('1.2K', 2, { likeCount: '1.2K' }),
+        makeComment('1.2M', 3, { voteCount: { simpleText: '1.2M' } }),
+        makeComment('12K', 4, { likeCount: '12K' }),
+        // A zero stored by an older version must not hide the real count.
+        makeComment('2K', 5, { likeCount: '2K', likesForSort: 0 })
+    ]);
+
+    assert.deepEqual(ids(sortComments(entries, 'likes')), ['1.2M', '12K', '2K', '1.2K', '999', 'none']);
+});
+
+test('runSearchOnComments: the Likes button also ranks abbreviated counts by value', () => {
+    const items = [makeComment('999', 0, { likeCount: 999 }), makeComment('1.2K', 1, { likeCount: '1.2K' })];
+    assert.deepEqual(ids(runSearchOnComments('', { likes: true }, items, makeContext()).results), ['1.2K', '999']);
+});
+
+test('runSearchOnComments: a picked sort orders a filter and leaves its button state alone', () => {
+    const items = [
+        makeComment('plain', 0, { likeCount: 100 }),
+        makeComment('low', 1, { likeCount: 1, image: true, member: true }),
+        makeComment('high', 2, { likeCount: 50, image: true, member: true })
+    ];
+
+    for (const filter of [{ images: true }, { members: true }]) {
+        const result = runSearchOnComments('', { ...filter, sortOrder: 'oldest' }, items, makeContext('likes'));
+        assert.deepEqual(ids(result.results), ['high', 'low']);
+        assert.deepEqual(result.buttonStates, {});
+    }
+});
+
+test('runSearchOnComments: Default follows the button direction', () => {
+    const items = [makeComment('new', 0, { image: true }), makeComment('old', 1, { image: true, likeCount: 9 })];
+    const result = runSearchOnComments(
+        '',
+        { images: true },
+        items,
+        makeContext('default', { ycs_btn_images: 'oldest' })
+    );
+
+    assert.deepEqual(ids(result.results), ['old', 'new']);
+    assert.deepEqual(result.buttonStates.ycs_btn_images, {
+        order: 'oldest',
+        title: 'Shows images in comments (Oldest)',
+        label: undefined
+    });
+});
+
+test('runSearchOnComments: text search follows a picked sort and returns to relevance on Default', () => {
+    const items = [
+        makeComment('weak', 0, { content: 'a long sentence that mentions a cat near its end', likeCount: 9 }),
+        makeComment('exact', 1, { content: 'cat', likeCount: 1 }),
+        makeComment('miss', 2, { content: 'dog', likeCount: 99 })
+    ];
+
+    assert.deepEqual(ids(runSearchOnComments('cat', undefined, items, makeContext('likes')).results), [
+        'weak',
+        'exact'
+    ]);
+    assert.deepEqual(ids(runSearchOnComments('cat', undefined, items, makeContext('default')).results), [
+        'exact',
+        'weak'
+    ]);
+});
+
+test('buildInstantSearchResult: keeps API relevance on Default, sorts loaded matches otherwise', () => {
+    const items = [
+        makeComment('a', 0, { likeCount: 1, publishedAtMs: 100 }),
+        makeComment('b', 1, { likeCount: 3, publishedAtMs: 300 }),
+        makeComment('c', 2, { likeCount: 3, publishedAtMs: 400 })
+    ];
+
+    assert.deepEqual(ids(buildInstantSearchResult('q', items).results), ['a', 'b', 'c']);
+    assert.deepEqual(ids(buildInstantSearchResult('q', items, 'newest').results), ['c', 'b', 'a']);
+    assert.deepEqual(ids(buildInstantSearchResult('q', items, 'likes').results), ['c', 'b', 'a']);
+});
+
+test('isSortSupported: only comments have like and reply counts', () => {
+    for (const source of ['chat', 'transcript'] as const) {
+        assert.equal(isSortSupported(source, 'likes'), false);
+        assert.equal(isSortSupported(source, 'replies'), false);
+        assert.equal(isSortSupported(source, 'longest'), true);
+    }
+    assert.equal(isSortSupported('comments', 'likes'), true);
+});
+
+test('sortChatResults: newest is the latest message, unsupported sorts stay in time order', () => {
+    const entries = [
+        ['2000', 'hello there'],
+        ['3000', 'yo'],
+        ['1000', 'hi']
+    ].map(([timestampUsec, fullText], refIndex) => ({
+        refIndex,
+        item: {
+            replayChatItemAction: {
+                actions: [
+                    {
+                        addChatItemAction: {
+                            item: { liveChatTextMessageRenderer: { timestampUsec, message: { fullText } } }
+                        }
+                    }
+                ]
+            }
+        } as unknown as ChatItem
+    }));
+    const order = (mode: Exclude<SortMode, 'default'>): number[] =>
+        sortChatResults(entries, mode).map((entry) => entry.refIndex);
+
+    assert.deepEqual(order('newest'), [1, 0, 2]);
+    assert.deepEqual(order('oldest'), [2, 0, 1]);
+    assert.deepEqual(order('longest'), [0, 1, 2]);
+    assert.deepEqual(order('likes'), order('oldest'));
+    assert.deepEqual(order('replies'), order('oldest'));
+});
+
+test('sortTranscriptResults: sorts by cue time or length, unsupported sorts stay in time order', () => {
+    const entries = [
+        ['9000', 'a much longer line'],
+        ['10000', 'end'],
+        ['0', 'intro']
+    ].map(([startOffsetMs, simpleText], refIndex) => ({
+        refIndex,
+        item: {
+            transcriptCueGroupRenderer: {
+                cues: [{ transcriptCueRenderer: { startOffsetMs, cue: { simpleText } } }]
+            }
+        } as any
+    }));
+    const order = (mode: Exclude<SortMode, 'default'>): number[] =>
+        sortTranscriptResults(entries, mode).map((entry) => entry.refIndex);
+
+    assert.deepEqual(order('newest'), [1, 0, 2]);
+    assert.deepEqual(order('longest'), [0, 2, 1]);
+    assert.deepEqual(order('likes'), [2, 0, 1]);
+});

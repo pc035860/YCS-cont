@@ -14,6 +14,7 @@ import {
 } from '../../utils/filters/chatAgg';
 import type { ChatItem, FuseSupportedItem, ICommentsFuseResult, IParamSearch } from '../../utils/interfaces/i_types';
 import { getCommentsChat, WebResourcesState } from '../state';
+import { sortChatResults } from './resultSort';
 import { SearchContext } from './types';
 
 export interface SearchButtonState {
@@ -180,7 +181,7 @@ export function runSearch(
         keys: fuseKeys
     };
 
-    const buttonStates: Record<string, SearchButtonState> = {};
+    let buttonStates: Record<string, SearchButtonState> = {};
     let resultSearch: ICommentsFuseResult<ChatItem>[] = [];
 
     const updateButtonState = (id: string, order: 'newest' | 'oldest', title: string, label?: string): void => {
@@ -398,6 +399,11 @@ export function runSearch(
                 'Chat'
             );
         }
+    }
+
+    if (context.sortMode && context.sortMode !== 'default') {
+        resultSearch = sortChatResults(resultSearch, context.sortMode);
+        buttonStates = {};
     }
 
     const total = resultSearch.length;

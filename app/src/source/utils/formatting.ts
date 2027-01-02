@@ -55,9 +55,9 @@ function parseFormattedNumber(value?: string): { number: number; multiply: numbe
         let s = String(value).trim();
         if (!s) return { number: 0, multiply: 1 };
 
-        s = s.replace(/[\u00A0\u202F\s]+/g, '');
+        s = s.replace(/[\u00A0\u202F\u200E\u200F\s]+/g, '');
 
-        const escapeRegExp = (input: string): string => input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (/^\d+$/.test(s)) return { number: Number(s), multiply: 1 };
 
         const units: Array<[string, number]> = [
             ['tūkst.', 1_000],
@@ -90,25 +90,75 @@ function parseFormattedNumber(value?: string): { number: number; multiply: numbe
             ['N', 1_000],
             ['B', 1_000],
             ['k', 1_000],
+            ['tys.', 1_000],
+            ['tuh', 1_000],
+            ['t.', 1_000],
+            ['t', 1_000],
+            ['tn', 1_000],
+            ['мың', 1_000],
+            ['м.', 1_000],
+            ['илј.', 1_000],
+            ['мян', 1_000],
+            ['ہزار', 1_000],
+            ['ألف', 1_000],
+            ['हज़ार', 1_000],
+            ['ਹਜ਼ਾਰ', 1_000],
+            ['હજાર', 1_000],
+            ['ହ', 1_000],
+            ['ஆ', 1_000],
+            ['వే', 1_000],
+            ['ಸಾ', 1_000],
             ['သောင်း', 10_000],
             ['万', 10_000],
             ['萬', 10_000],
             ['만', 10_000],
             ['億', 100_000_000],
+            ['لاکھ', 100_000],
+            ['लाख', 100_000],
+            ['ਲੱਖ', 100_000],
+            ['લાખ', 100_000],
+            ['L', 100_000],
+            ['mio.', 1_000_000],
+            ['mio', 1_000_000],
+            ['mln', 1_000_000],
+            ['mln.', 1_000_000],
+            ['mil.', 1_000_000],
+            ['milj.', 1_000_000],
+            ['milj', 1_000_000],
+            ['mill.', 1_000_000],
+            ['mi', 1_000_000],
+            ['mn', 1_000_000],
+            ['jt', 1_000_000],
+            ['J', 1_000_000],
+            ['m.', 1_000_000],
+            ['tr', 1_000_000],
+            ['млн', 1_000_000],
+            ['млн.', 1_000_000],
+            ['мил.', 1_000_000],
+            ['сая', 1_000_000],
+            ['εκ.', 1_000_000],
+            ['մլն', 1_000_000],
+            ['مليون', 1_000_000],
+            ['ନି', 1_000_000],
+            ['மி', 1_000_000],
+            ['మి', 1_000_000],
+            ['ಮಿ', 1_000_000],
+            ['ລ້ານ', 1_000_000],
+            ['მლნ.', 1_000_000],
+            ['ሚ', 1_000_000],
+            ['លាន', 1_000_000],
             ['m', 1_000_000],
             ['b', 1_000_000_000]
         ];
 
         let multiplier = 1;
 
-        for (const [unit, mul] of units) {
-            // Only accept pure numeric + unit format (e.g., "1.2k") to avoid language word suffix collisions.
-            const unitPattern = new RegExp(`^[0-9][0-9.,]*${escapeRegExp(unit)}$`, 'i');
-            if (unitPattern.test(s)) {
-                multiplier = mul;
-                s = s.substring(0, s.length - unit.length).trim();
-                break;
-            }
+        // Only accept pure numeric + unit format (e.g., "1.2k") to avoid language word suffix collisions.
+        const [, digits, suffix] = /^([0-9][0-9.,]*)(.+)$/.exec(s) ?? [];
+        const match = suffix && units.find(([unit]) => unit.toLowerCase() === suffix.toLowerCase());
+        if (match) {
+            multiplier = match[1];
+            s = digits;
         }
 
         const lastDot = s.lastIndexOf('.');
@@ -121,7 +171,8 @@ function parseFormattedNumber(value?: string): { number: number; multiply: numbe
                 s = s.replace(',', '.');
             }
         } else if (multiplier > 1) {
-            s = s.replace(/,/g, '');
+            // A lone comma before 1-2 digits is a decimal mark ("1,2 k" in French, Portuguese, Polish…).
+            s = /^\d+,\d{1,2}$/.test(s) ? s.replace(',', '.') : s.replace(/,/g, '');
         } else {
             const onlyDigits = s.replace(/[^0-9]/g, '');
             const n = Number(onlyDigits);

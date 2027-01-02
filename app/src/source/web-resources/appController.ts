@@ -57,6 +57,8 @@ import {
 } from './features/transcriptLoader';
 import { createCommentSortOrderSelector, CommentSortOrderSelectorDeps } from './features/commentSortOrderSelector';
 import { createTimestampVizHandler, TimestampVizDeps } from './features/timestampVizHandler';
+import { createSortDropdown, isSortingFilter, planSortSearch, resolveSortScope } from './features/sortDropdown';
+import type { SortScope } from './features/sortDropdown';
 import {
     downloadChatFile,
     downloadCommentsFile,
@@ -87,6 +89,7 @@ import {
     getSelectedTranscriptLanguage,
     getEffectiveTranscriptLanguage,
     getSelectedCommentSortOrder,
+    getSortMode,
     getTranscriptTracks as getStateTranscriptTracks,
     getCounts,
     getSearchCounts,
@@ -98,6 +101,7 @@ import {
     setSelectedTranscriptLanguage,
     setDefaultTranscriptLanguage,
     setSelectedCommentSortOrder,
+    setSortMode,
     setTranscriptTracks,
     setCount,
     setSearchCount,
@@ -171,6 +175,8 @@ import { runSearch as runCommentsSearch, runSearchOnComments, clearCommentsFuseC
 import type { CommentsSearchResult } from './search/commentsSearch';
 import { runSearch as runChatSearch, clearChatFuseCache } from './search/chatSearch';
 import { runSearch as runTranscriptSearch, clearTranscriptFuseCache } from './search/transcriptSearch';
+import { isSortSupported } from './search/resultSort';
+import type { ResultSource, SortMode } from './search/resultSort';
 import { SearchContext, SortOrder } from './search/types';
 import { renderCommentsResult, renderChatResult, renderTranscriptResult } from './ui/render';
 
@@ -274,12 +280,13 @@ type ExtensionMessagePayload =
     | { type: 'YCS_AUTOLOAD' }
     | ({ type?: string } & Record<string, unknown>);
 
-const buildSearchContext = (): SearchContext => {
+const buildSearchContext = (sortMode: SortMode): SearchContext => {
     const extendedToggle = document.getElementById('ycs_extended_search') as HTMLInputElement | null;
     const extendedTitle = document.getElementById('ycs_extended_search_title') as HTMLInputElement | null;
     const extendedMain = document.getElementById('ycs_extended_search_main') as HTMLInputElement | null;
 
     return {
+        sortMode,
         extendedSearch: {
             enabled: Boolean(extendedToggle?.checked),
             title: Boolean(extendedTitle?.checked),
@@ -728,11 +735,27 @@ export function initApp(): void {
         let instantUpgradeSnapshot: { query: string; matchCount: number } | null = null;
         let isUpgradingFromInstant = false;
         let instantSearchGeneration = 0;
+        let isInstantPageFetching = false;
+        /** Id of the newest instant search request; an older one must not touch the UI when it settles. */
+        let latestInstantRequest = 0;
         /** Bumped when a full comment load starts or is discarded for instant search. */
         let commentLoadGeneration = 0;
 
         const isInstantSessionActive = (): boolean => getRemoteSearch(state).active;
+        const isSortOverridden = (): boolean => getSortMode(state) !== 'default';
         const isInstantDegradedMode = (): boolean => isInstantSessionActive() || isInstantBrowseMode(state);
+
+        /**
+         * Adopt the state an awaited instant request resolved with. It derives from a snapshot taken
+         * before the request, so keep a sort picked in the meantime.
+         */
+        const adoptInstantState = (next: WebResourcesState): void => {
+            state = setSortMode(next, getSortMode(state));
+        };
+
+        /** Status line for the current instant session, listing `count` of its results. */
+        const buildInstantStatus = (query: string, count: number): string =>
+            buildInstantResultsStatusHtml(query, count, isInstantSessionComplete(state), isSortOverridden());
 
         /** Keep degraded-control visuals in sync with the current instant session completeness. */
         const syncInstantControlsFromState = (): void => {
@@ -915,10 +938,10 @@ export function initApp(): void {
         const promptInstantUpgrade = async (
             message: string,
             intent: Parameters<typeof pendingUpgrade.set>[0]
-        ): Promise<void> => {
+        ): Promise<boolean> => {
             const confirmed = await showConfirmModal(UPGRADE_MODAL_TITLE, message);
-            if (!confirmed) return;
-            await beginInstantUpgrade(intent);
+            if (confirmed) await beginInstantUpgrade(intent);
+            return confirmed;
         };
 
         /**
@@ -1140,7 +1163,7 @@ export function initApp(): void {
 
             // "Fetch all matches": auto-paginate the session to completion. Rendered directly
             // below Show more; visibility/removal mirror it exactly (both live/die together —
-            // see removeInstantShowMore and the shared isFetching guard).
+            // see removeInstantShowMore and the shared isInstantPageFetching guard).
             const { block: fetchAllBlock, label: fetchAllLabel } = createActionBlock(
                 'ycs_instant_fetch_all',
                 buildInstantFetchAllTooltip(session.totalResults, session.results.length)
@@ -1152,14 +1175,16 @@ export function initApp(): void {
             fetchAllLabel.appendChild(fetchAllText);
 
             // Shared re-entry guard: a fetch on either block locks both, so a Show more click
-            // can't interleave a second in-flight page fetch with a running fetch-all loop.
-            const isFetching = (): boolean =>
-                showMore.classList.contains(INSTANT_FETCHING_CLASS) ||
-                fetchAllBlock.classList.contains(INSTANT_FETCHING_CLASS);
+            // can't interleave a second in-flight page fetch with a running fetch-all loop. Kept outside
+            // the blocks because picking a sort mid-fetch re-renders them.
+            const setFetching = (fetching: boolean, ...blocks: HTMLElement[]): void => {
+                isInstantPageFetching = fetching;
+                blocks.forEach((block) => block.classList.toggle(INSTANT_FETCHING_CLASS, fetching));
+            };
 
             /** Single render of the current merged result list (both handlers share this tail). */
             const renderMergedResults = (): void => {
-                const refreshed = buildInstantSearchResult(query, getRemoteSearch(state).results);
+                const refreshed = buildInstantSearchResult(query, getRemoteSearch(state).results, getSortMode(state));
                 const stateAccessor = getInstantResultAccessor();
                 renderCommentsResult(selector, refreshed, {
                     stateAccessor,
@@ -1169,13 +1194,13 @@ export function initApp(): void {
             };
 
             showMore.addEventListener('click', async () => {
-                if (isFetching()) return;
+                if (isInstantPageFetching) return;
 
                 const videoId = getVideoId(window.location.href);
                 if (!videoId) return;
 
                 const requestGeneration = instantSearchGeneration;
-                showMore.classList.add(INSTANT_FETCHING_CLASS);
+                setFetching(true, showMore);
                 button.textContent = 'Fetching…';
 
                 try {
@@ -1183,21 +1208,20 @@ export function initApp(): void {
                     if (requestGeneration !== instantSearchGeneration) {
                         return;
                     }
-                    state = pageOutcome.state;
+                    adoptInstantState(pageOutcome.state);
                     if (pageOutcome.appendedCount === 0) {
                         removeInstantShowMore();
                         // Even with zero new items, the API may have returned no nextPageToken,
                         // making the session complete — re-sync degraded controls so unlockable
                         // filters lose their locked visual state (click-time gate already allows
-                        // this), and refresh the status HTML so the CTA shortens to match (it was
-                        // already computed against the post-merge session by fetchNextInstantSearchPage).
-                        updateInstantStatusHtml(pageOutcome.statusHtml);
+                        // this), and refresh the status HTML so the CTA shortens to match.
+                        updateInstantStatusHtml(buildInstantStatus(query, getRemoteSearch(state).results.length));
                         syncInstantControlsFromState();
                         return;
                     }
 
                     renderMergedResults();
-                    updateInstantStatusHtml(pageOutcome.statusHtml);
+                    updateInstantStatusHtml(buildInstantStatus(query, getRemoteSearch(state).results.length));
                     syncInstantControlsFromState();
                 } catch (error) {
                     if (error instanceof InstantSearchQuotaError) {
@@ -1206,7 +1230,7 @@ export function initApp(): void {
                         console.error('[YCS] Instant pagination failed:', error);
                     }
                 } finally {
-                    showMore.classList.remove(INSTANT_FETCHING_CLASS);
+                    setFetching(false, showMore);
                     if (getRemoteSearch(state).pageToken) {
                         button.textContent = 'Show more instant results';
                     }
@@ -1214,7 +1238,7 @@ export function initApp(): void {
             });
 
             fetchAllBlock.addEventListener('click', async () => {
-                if (isFetching()) return;
+                if (isInstantPageFetching) return;
 
                 // Stale-block guard: a new search resets the session (inactive / no pageToken)
                 // before its render replaces this DOM. A click in that window must not reach the
@@ -1231,8 +1255,7 @@ export function initApp(): void {
                 if (!videoId) return;
 
                 const requestGeneration = instantSearchGeneration;
-                showMore.classList.add(INSTANT_FETCHING_CLASS);
-                fetchAllBlock.classList.add(INSTANT_FETCHING_CLASS);
+                setFetching(true, showMore, fetchAllBlock);
                 fetchAllText.textContent = buildInstantFetchAllProgressLabel();
 
                 try {
@@ -1245,9 +1268,9 @@ export function initApp(): void {
                             // Superseded by query change / STOP / upgrade — do nothing more.
                             return;
                         }
-                        state = pageOutcome.state;
+                        adoptInstantState(pageOutcome.state);
                         // Per-page status update; the result list itself is only rendered once, below.
-                        updateInstantStatusHtml(pageOutcome.statusHtml);
+                        updateInstantStatusHtml(buildInstantStatus(query, getRemoteSearch(state).results.length));
                         fetchAllText.textContent = buildInstantFetchAllProgressLabel(
                             getRemoteSearch(state).results.length
                         );
@@ -1266,8 +1289,7 @@ export function initApp(): void {
                         return;
                     }
                 } finally {
-                    showMore.classList.remove(INSTANT_FETCHING_CLASS);
-                    fetchAllBlock.classList.remove(INSTANT_FETCHING_CLASS);
+                    setFetching(false, showMore, fetchAllBlock);
                     if (getRemoteSearch(state).pageToken) {
                         fetchAllText.textContent = INSTANT_FETCH_ALL_LABEL;
                     }
@@ -1289,7 +1311,8 @@ export function initApp(): void {
         const runInstantCommentsFlow = async (
             selector: string,
             query: string,
-            param?: IParamSearch
+            param?: IParamSearch,
+            reorderOnly = false
         ): Promise<boolean> => {
             const trimmed = query.trim();
             if (!trimmed) {
@@ -1310,11 +1333,16 @@ export function initApp(): void {
             }
 
             const activeSession = getRemoteSearch(state);
-            if (activeSession.active && isInstantSessionComplete(state) && activeSession.query === trimmed) {
-                // Complete session, same query: serve filters/sort locally instead of re-hitting
-                // the API (which would replace the accumulated multi-page session with page 1).
+            const canServeLocally = isInstantSessionComplete(state) || reorderOnly;
+            if (activeSession.active && canServeLocally && activeSession.query === trimmed) {
+                // Same query and either a complete session or only a new sort: serve locally instead of
+                // re-hitting the API (which would replace the accumulated multi-page session with page 1).
                 const result = runInstantLocalPipeline(selector, trimmed, param);
-                updateInstantStatusHtml(buildInstantResultsStatusHtml(trimmed, result.total, true));
+                if (activeSession.results.length > 0) {
+                    updateInstantStatusHtml(buildInstantStatus(trimmed, result.total));
+                } else {
+                    updateTotalResultDisplay(buildInstantZeroResultsStatusText(trimmed));
+                }
                 syncInstantControlsFromState();
                 return true;
             }
@@ -1330,6 +1358,8 @@ export function initApp(): void {
             instantSearchGeneration += 1;
             // Invalidate any in-flight full-load completion so partial archive cannot overwrite instant results.
             commentLoadGeneration += 1;
+            latestInstantRequest += 1;
+            const requestId = latestInstantRequest;
 
             const searchBtn = document.getElementById('ycs_btn_search') as HTMLButtonElement | null;
             if (searchBtn) searchBtn.disabled = true;
@@ -1337,7 +1367,7 @@ export function initApp(): void {
 
             try {
                 const outcome = await runInstantCommentSearch(query, state, { videoId });
-                state = outcome.state;
+                adoptInstantState(outcome.state);
                 const stateAccessor = getInstantResultAccessor();
                 renderCommentsResult(selector, outcome.result, {
                     stateAccessor,
@@ -1346,9 +1376,7 @@ export function initApp(): void {
                 finalizeCommentsRender(outcome.result, stateAccessor, query, instantCommentInteractionsDeps);
 
                 if (outcome.result.total > 0) {
-                    updateInstantStatusHtml(
-                        buildInstantResultsStatusHtml(trimmed, outcome.result.total, isInstantSessionComplete(state))
-                    );
+                    updateInstantStatusHtml(buildInstantStatus(trimmed, outcome.result.total));
                 } else {
                     removeInstantShowMore();
                     updateTotalResultDisplay(buildInstantZeroResultsStatusText(trimmed));
@@ -1357,6 +1385,7 @@ export function initApp(): void {
                 syncInstantControlsFromState();
                 return true;
             } catch (error) {
+                if (requestId !== latestInstantRequest) return true;
                 if (error instanceof InstantSearchQuotaError) {
                     showInstantNotifyMessage(error.message);
                     updateTotalResultDisplay('');
@@ -1370,7 +1399,7 @@ export function initApp(): void {
                 removeInstantShowMore();
                 return true;
             } finally {
-                if (searchBtn) searchBtn.disabled = false;
+                if (searchBtn && requestId === latestInstantRequest) searchBtn.disabled = false;
             }
         };
 
@@ -1383,6 +1412,9 @@ export function initApp(): void {
 
                 if (param && el) {
                     el.classList.add('ycs_btn_active');
+                }
+                if (isSortingFilter(param)) {
+                    state = setSortMode(state, 'default');
                 }
             } catch {
                 // Silently ignore DOM manipulation errors
@@ -1431,27 +1463,112 @@ export function initApp(): void {
         };
         const handleTimestampViz = createTimestampVizHandler(timestampVizDeps);
 
-        const executeSearchBasedOnType = (param?: IParamSearch, forceType?: ISelectedSearch): void => {
-            const elSelectOptSearch = document.getElementById('ycs_search_select') as HTMLSelectElement | null;
+        /** Last search run while its results are on screen; null once they are cleared. */
+        let lastRun: {
+            param?: IParamSearch;
+            forceType?: ISelectedSearch;
+            type: ISelectedSearch;
+            query: string;
+            scope: SortScope;
+        } | null = null;
+
+        const getFilterKey = (param?: IParamSearch): FilterParamKey | undefined =>
+            (Object.keys(param ?? {}) as Array<keyof IParamSearch>).find(
+                (key): key is FilterParamKey => key !== 'sortOrder' && Boolean(param?.[key])
+            );
+
+        const getSearchType = (forceType?: ISelectedSearch): ISelectedSearch => {
+            const select = document.getElementById('ycs_search_select') as HTMLSelectElement | null;
+            return forceType || ((select?.value || 'all') as ISelectedSearch);
+        };
+
+        /** A quick filter's forced type belongs to that run, so re-sorting its results keeps it. */
+        const getRerunForceType = (): ISelectedSearch | undefined => {
+            const activeFilter = getFilterKey(getActiveFilterParam());
+            return activeFilter && activeFilter === getFilterKey(lastRun?.param) ? lastRun?.forceType : undefined;
+        };
+
+        /** Scope a re-sort would run with; what the last run found still holds if nothing else changed. */
+        const getNextSortScope = (): SortScope => {
+            const type = getSearchType(getRerunForceType());
+            const filter = getFilterKey(getActiveFilterParam());
+            const isSameRun =
+                lastRun?.type === type && lastRun.scope.filter === filter && lastRun.query === getSearchQuery();
+            return lastRun && isSameRun ? lastRun.scope : resolveSortScope(type, filter);
+        };
+
+        const needsInstantUpgrade = (param?: IParamSearch): boolean => {
+            const filterKey = getFilterKey(param);
+            return (
+                filterKey !== undefined &&
+                isInstantDegradedMode() &&
+                isDegradedFilterParam(filterKey) &&
+                !isInstantFilterUnlocked(filterKey)
+            );
+        };
+
+        const forgetLastRun = (): void => {
+            lastRun = null;
+            sortDropdown.sync();
+        };
+
+        const applySortMode = async (mode: SortMode): Promise<void> => {
+            const previousMode = getSortMode(state);
+            const plan = planSortSearch(mode, {
+                filterParam: getActiveFilterParam(),
+                hasQuery: getSearchQuery().trim().length > 0,
+                lastRun
+            });
+            const forceType = getRerunForceType();
+
+            state = setSortMode(state, mode);
+            sortDropdown.sync();
+            if (!plan) return;
+
+            if (plan.param && needsInstantUpgrade(plan.param)) {
+                const confirmed = await promptInstantUpgrade(UPGRADE_MODAL_MESSAGE, { filterParam: plan.param });
+                if (!confirmed) {
+                    state = setSortMode(state, previousMode);
+                    sortDropdown.sync();
+                }
+                return;
+            }
+
+            if (plan.param?.sortFirst) {
+                setActiveFilterByElement('sortFirst', document.getElementById('ycs_btn_sort_first') ?? undefined);
+            }
+            state = resetSearchCounts(state);
+            executeSearchBasedOnType(plan.param, forceType, { reorderOnly: true });
+        };
+
+        const sortDropdown = createSortDropdown({
+            getMode: () => getSortMode(state),
+            getShownScope: () => lastRun?.scope ?? getNextSortScope(),
+            getNextScope: getNextSortScope,
+            onSelect: (mode) => void applySortMode(mode),
+            closeAllDropdowns: (except) => closeAllDropdowns(except),
+            setMenuVisibility: (menu, visible) => setMenuVisibility(menu, visible)
+        });
+        dropdownMenus.add(sortDropdown.menu);
+        document.getElementById('ycs_search_select')?.addEventListener('change', () => sortDropdown.sync());
+
+        const executeSearchBasedOnType = (
+            param?: IParamSearch,
+            forceType?: ISelectedSearch,
+            options?: { reorderOnly?: boolean }
+        ): void => {
             const query = getSearchQuery();
             searchIntentState.markSearchExecuted();
             syncShortsFooterBySearchState({ debounceResync: true });
 
-            if (param && isInstantDegradedMode()) {
-                const filterKey = (Object.keys(param) as Array<keyof IParamSearch>).find(
-                    (key) => key !== 'sortOrder' && param[key]
-                );
-                if (
-                    filterKey &&
-                    filterKey !== 'quickChat' &&
-                    filterKey !== 'quickTranscript' &&
-                    isDegradedFilterParam(filterKey as FilterParamKey) &&
-                    !isInstantFilterUnlocked(filterKey as FilterParamKey)
-                ) {
-                    void promptInstantUpgrade(UPGRADE_MODAL_MESSAGE, { filterParam: param });
-                    return;
-                }
+            if (param && needsInstantUpgrade(param)) {
+                void promptInstantUpgrade(UPGRADE_MODAL_MESSAGE, { filterParam: param });
+                return;
             }
+
+            const type = getSearchType(forceType);
+            lastRun = { param, forceType, type, query, scope: resolveSortScope(type, getFilterKey(param)) };
+            sortDropdown.sync();
 
             // Special handling for timestampViz
             if (param?.timestampViz) {
@@ -1459,15 +1576,9 @@ export function initApp(): void {
                 return;
             }
 
-            const selected =
-                forceType ||
-                (elSelectOptSearch
-                    ? (elSelectOptSearch.options[elSelectOptSearch.options.selectedIndex].value as ISelectedSearch)
-                    : 'all');
-
-            switch (selected) {
+            switch (type) {
                 case 'comments': {
-                    void runInstantCommentsFlow('#ycs-search-result', query, param);
+                    void runInstantCommentsFlow('#ycs-search-result', query, param, options?.reorderOnly);
                     break;
                 }
                 case 'chat': {
@@ -1482,7 +1593,7 @@ export function initApp(): void {
                 }
                 case 'all':
                 default: {
-                    void searchCommentsAll('#ycs-search-result', param);
+                    void searchCommentsAll('#ycs-search-result', param, options?.reorderOnly);
                     break;
                 }
             }
@@ -1501,6 +1612,7 @@ export function initApp(): void {
                     },
                     executeSearch: executeSearchBasedOnType,
                     setActiveFilter: setActiveFilterByElement,
+                    isSortOverridden,
                     buttonConfigs: dynamicButtonConfigs
                 });
             } catch (err) {
@@ -1515,6 +1627,7 @@ export function initApp(): void {
                     },
                     executeSearch: executeSearchBasedOnType,
                     setActiveFilter: setActiveFilterByElement,
+                    isSortOverridden,
                     buttonConfigs: FILTER_BUTTONS
                 });
             }
@@ -1531,6 +1644,8 @@ export function initApp(): void {
                     try {
                         setActiveFilterByElement(null);
                         resetSortIndicators();
+                        state = setSortMode(state, 'default');
+                        forgetLastRun();
 
                         state = resetSearchCounts(state);
                         clearInstantSessionUi({ clearResultsDom: true });
@@ -1569,6 +1684,7 @@ export function initApp(): void {
             }
 
             syncInstantControlsFromState();
+            sortDropdown.mount();
         };
 
         initFilterButtons();
@@ -1878,13 +1994,7 @@ export function initApp(): void {
                         pendingUpgrade.clear();
                         const session = getRemoteSearch(state);
                         if (session.active && session.query) {
-                            updateInstantStatusHtml(
-                                buildInstantResultsStatusHtml(
-                                    session.query,
-                                    session.results.length,
-                                    isInstantSessionComplete(state)
-                                )
-                            );
+                            updateInstantStatusHtml(buildInstantStatus(session.query, session.results.length));
                         }
                     }
                 }
@@ -2114,6 +2224,7 @@ export function initApp(): void {
                             state = resetSearchCounts(state);
                         }
                         searchIntentState.resetExecution();
+                        forgetLastRun();
                         clearInstantSessionUi({ clearResultsDom: true });
                         elSearchRes.innerText = '';
                         if (elSearchTotalRes) elSearchTotalRes.innerText = 'Search cleared';
@@ -2140,6 +2251,12 @@ export function initApp(): void {
                 menu.classList.remove('show');
             }
             menu.setAttribute('aria-hidden', visible ? 'false' : 'true');
+
+            // Shorts clips the app to its own height, which can be shorter than an open menu.
+            const app = menu.closest('.ycs-app');
+            const overflows =
+                visible && app && menu.getBoundingClientRect().bottom > app.getBoundingClientRect().bottom;
+            app?.classList.toggle('ycs-menu-overflows', Boolean(overflows));
         };
 
         const closeAllDropdowns = (except?: HTMLElement | null): void => {
@@ -2388,7 +2505,7 @@ export function initApp(): void {
         document.addEventListener('click', handleDocumentClick);
 
         const runCommentsPipeline = (selector: string, query: string, param?: IParamSearch) => {
-            const context = buildSearchContext();
+            const context = buildSearchContext(getSortMode(state));
             const result = runCommentsSearch(query, param, state, context);
 
             const stateAccessor = {
@@ -2402,8 +2519,8 @@ export function initApp(): void {
         };
 
         /**
-         * Instant local filter pipeline: runs filters/sort over an already-complete instant
-         * session's results without any API call. Passes an empty query to the search core —
+         * Instant local pipeline: runs filters/sort over the instant session's loaded results without
+         * any API call. Filters need a complete session; a sort alone does not. Passes an empty query to the search core —
          * `session.results` already ARE the query matches; re-running Fuse would double-filter.
          */
         const runInstantLocalPipeline = (
@@ -2411,7 +2528,7 @@ export function initApp(): void {
             query: string,
             param?: IParamSearch
         ): CommentsSearchResult => {
-            const context = buildSearchContext();
+            const context = buildSearchContext(getSortMode(state));
             const result = runSearchOnComments('', param, getRemoteSearch(state).results, context, {
                 preferPublishedAtOrder: true
             });
@@ -2434,7 +2551,7 @@ export function initApp(): void {
         }
 
         const runChatPipeline = (selector: string, query: string, param?: IParamSearch) => {
-            const context = buildSearchContext();
+            const context = buildSearchContext(getSortMode(state));
             const result = runChatSearch(query, param, state, context);
 
             renderChatResult(selector, result);
@@ -2470,7 +2587,7 @@ export function initApp(): void {
         };
 
         const runTranscriptPipeline = (selector: string, query: string, param?: IParamSearch) => {
-            const context = buildSearchContext();
+            const context = buildSearchContext(getSortMode(state));
             const result = runTranscriptSearch(query, param, state, context);
 
             renderTranscriptResult(selector, result);
@@ -2502,7 +2619,11 @@ export function initApp(): void {
 
             return result;
         };
-        const searchCommentsAll = async (selector: string, param?: IParamSearch): Promise<void> => {
+        const searchCommentsAll = async (
+            selector: string,
+            param?: IParamSearch,
+            reorderOnly = false
+        ): Promise<void> => {
             const elSearchAll = document.querySelector(selector);
             const comments = getComments(state);
             const commentsChat = getCommentsChat(state);
@@ -2540,6 +2661,16 @@ export function initApp(): void {
 
             state = resetSearchCounts(state);
 
+            /** Say so beside a section that has to ignore the picked sort. */
+            const noteTimeOrder = (section: HTMLElement, source: ResultSource, name: string): void => {
+                if (isSortSupported(source, getSortMode(state)) || !section.hasChildNodes()) return;
+                const note = document.createElement('div');
+                note.className = 'ycs-title ycs-sort-note';
+                note.textContent = `${name} · by time`;
+                section.prepend(note);
+            };
+
+            const currentRun = lastRun;
             let usedInstantComments = false;
 
             try {
@@ -2548,23 +2679,43 @@ export function initApp(): void {
                     runCommentsPipeline('#ycs_allsearch__wrap_comments', query, param);
                 } else if (shouldUseInstantSearch(query, state)) {
                     elSearchAll?.appendChild(elWrapComments);
-                    usedInstantComments = await runInstantCommentsFlow('#ycs_allsearch__wrap_comments', query, param);
+                    usedInstantComments = await runInstantCommentsFlow(
+                        '#ycs_allsearch__wrap_comments',
+                        query,
+                        param,
+                        reorderOnly
+                    );
                 } else if (!query.trim() && isInstantBrowseMode(state)) {
-                    usedInstantComments = await runInstantCommentsFlow('#ycs_allsearch__wrap_comments', query, param);
+                    usedInstantComments = await runInstantCommentsFlow(
+                        '#ycs_allsearch__wrap_comments',
+                        query,
+                        param,
+                        reorderOnly
+                    );
                 }
+
+                // A newer search or a clear took over while the instant request was in flight.
+                if (currentRun !== lastRun) return;
 
                 if (shouldRenderChat && commentsChat.size > 0) {
                     elSearchAll?.appendChild(elWrapCommentsChat);
                     runChatPipeline('#ycs_allsearch__wrap_comments_chat', query, param);
+                    noteTimeOrder(elWrapCommentsChat, 'chat', 'Chat replay');
                 }
 
                 if (shouldRenderTranscript && getCueGroupCount(commentsTrVideo) > 0) {
                     elSearchAll?.appendChild(elWrapCommentsTrVideo);
                     runTranscriptPipeline('#ycs_allsearch__wrap_comments_trvideo', query, param);
+                    noteTimeOrder(elWrapCommentsTrVideo, 'transcript', 'Transcript');
                 }
 
                 const searchCounts = getSearchCounts(state);
                 const resTotalSearch = searchCounts.comments + searchCounts.commentsChat + searchCounts.commentsTrVideo;
+
+                if (currentRun) {
+                    currentRun.scope = resolveSortScope('all', currentRun.scope.filter, searchCounts);
+                    sortDropdown.sync();
+                }
 
                 let resultText = '';
                 if (param?.timestamp) {
@@ -2605,7 +2756,9 @@ export function initApp(): void {
                     // Keep the ⚡ Instant chip visible instead of overwriting it with plain text
                     // once other sources (chat/transcript) are also rendered — the combined count
                     // includes API-fetched comments and must stay marked as instant.
-                    updateInstantStatusHtml(buildInstantAllModeStatusHtml(resultText, isInstantSessionComplete(state)));
+                    updateInstantStatusHtml(
+                        buildInstantAllModeStatusHtml(resultText, isInstantSessionComplete(state), isSortOverridden())
+                    );
                 } else if (!usedInstantComments || hasOtherSources) {
                     updateTotalResultDisplay(resultText);
                 }

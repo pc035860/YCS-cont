@@ -39,6 +39,8 @@ export interface RegisterFilterButtonsOptions {
     };
     executeSearch(param: IParamSearch, forceType?: ISelectedSearch): void;
     setActiveFilter(param: FilterParamKey | null, element?: HTMLElement): void;
+    /** True while the Sort dropdown decides the order, so re-clicking a filter must not flip its arrow. */
+    isSortOverridden(): boolean;
     buttonConfigs: FilterButtonConfig[];
 }
 
@@ -110,6 +112,32 @@ export function resetSortButton(button: HTMLElement): void {
     }
 }
 
+const SORT_TITLE_SUFFIX = / \((?:Newest|Oldest)\)$/;
+
+/**
+ * Show or hide the newest/oldest direction (arrow and tooltip suffix) on every sortable button.
+ * The sort datasets keep each button's direction while it is hidden.
+ */
+export function setSortDirectionVisible(visible: boolean): void {
+    const panel = document.getElementById('ycs-btn-panel');
+    if (visible && !panel?.classList.contains('ycs-sort-overridden')) return;
+    panel?.classList.toggle('ycs-sort-overridden', !visible);
+
+    FILTER_BUTTONS.forEach(({ elementId, supportsSort }) => {
+        const button = supportsSort ? document.getElementById(elementId) : null;
+        if (!button) return;
+
+        const suffix = visible ? ` (${getCurrentSortOrder(button) === 'oldest' ? 'Oldest' : 'Newest'})` : '';
+        const withSuffix = (title: string): string => title.replace(SORT_TITLE_SUFFIX, '') + suffix;
+        // While instant mode degrades the button, its own title is kept in the dataset (see setDegraded).
+        if (button.dataset.ycsNativeTitle !== undefined) {
+            button.dataset.ycsNativeTitle = withSuffix(button.dataset.ycsNativeTitle);
+        } else {
+            button.title = withSuffix(button.title);
+        }
+    });
+}
+
 export function toggleFilter(button: HTMLElement, supportsSort: boolean, wasActive: boolean): SortOrder | undefined {
     if (!supportsSort) {
         return undefined;
@@ -125,6 +153,7 @@ export function registerFilterButtons({
     state,
     executeSearch,
     setActiveFilter,
+    isSortOverridden,
     buttonConfigs
 }: RegisterFilterButtonsOptions): FilterButtonRegistry {
     const codeToId = buttonConfigs.reduce<Record<FilterParamKey, string>>(
@@ -168,7 +197,7 @@ export function registerFilterButtons({
             try {
                 const currentTarget = event.currentTarget as HTMLElement;
                 const wasActive = currentTarget.classList.contains('ycs_btn_active');
-                const sortOrder = toggleFilter(currentTarget, !!config.supportsSort, wasActive);
+                const sortOrder = toggleFilter(currentTarget, !!config.supportsSort, wasActive && !isSortOverridden());
 
                 setActiveFilter(config.param, currentTarget);
 

@@ -18,6 +18,7 @@ If implementation deviates from this spec without an explicit requirement change
 - `FilterButton`: `#ycs_btn_*` (excluding clear)
 - `FilterClearButton` (filter-area clear button): `#ycs_btn_clear`
 - Active filter marker: `.ycs_btn_active`
+- `SortDropdown`: `#ycs_sort_results` (menu `#ycs_sort_results_menu`), always first in `#ycs-btn-panel` (Section 13)
 
 ### 2.2 FilterButton List
 
@@ -29,6 +30,7 @@ If implementation deviates from this spec without an explicit requirement change
 - `Q`: `SearchTextInput.value.trim()`
 - `F`: current active filter (`none` if no active filter)
 - `T`: selected search type (`comments/chat/video/all`)
+- `S`: selected sort (`default/newest/oldest/likes/replies/longest`), held in `state.sortMode`
 - `R_total`: total search result count (comments + chat + transcript)
 
 ---
@@ -39,7 +41,7 @@ If implementation deviates from this spec without an explicit requirement change
 2. Clicking any `FilterButton` must trigger search and must reset search counts first.
 3. Clicking a sortable filter:
    1. If it was not active, use current dataset sort order (default `newest`).
-   2. If it was already active, toggle sort order `newest ↔ oldest`, then re-run search.
+   2. If it was already active, toggle sort order `newest ↔ oldest`, then re-run search. While `S != default` the order is not toggled (Section 13.2).
 4. Clicking a non-sortable filter (including repeated clicks):
    1. Does not toggle off active state.
    2. Still re-runs search.
@@ -96,8 +98,9 @@ If implementation deviates from this spec without an explicit requirement change
    - `F != none` (instant mode — active instant session or instant browse mode): clear the filter **and** the search together; clear result area and set summary text to `Search cleared`. Re-running the filter with an empty query would mismatch the session query and re-degrade it into the upgrade modal (Section 12.4), which is not a meaningful outcome for a clear action — so the filter is dropped instead. **No upgrade modal may appear.**
    - `F == none`: do not search; clear result area and set summary text to `Search cleared`
 3. In the two branches that do not re-search, every sortable button resets to `newest` (sort order, arrow, and tooltip)
-4. `SearchClearTextButton` becomes `hidden` immediately
-5. `FilterClearButton` becomes `hidden` immediately (if re-search runs, visibility is recalculated by formula)
+4. `S` is unchanged in every branch
+5. `SearchClearTextButton` becomes `hidden` immediately
+6. `FilterClearButton` becomes `hidden` immediately (if re-search runs, visibility is recalculated by formula)
 
 ### 5.4 Press Enter in SearchTextInput
 
@@ -118,13 +121,13 @@ If implementation deviates from this spec without an explicit requirement change
 
 ### 6.2 Click the Same FilterButton Again
 
-1. Sortable button: toggle `newest/oldest`, then re-search
+1. Sortable button: toggle `newest/oldest`, then re-search (`S != default`: re-search only)
 2. Non-sortable button: active state unchanged, re-search directly
 
 ### 6.3 Clear Filter (click `FilterClearButton`)
 
 1. Remove all active filters (`F -> none`)
-2. Reset every sortable button to `newest` (sort order, arrow, and tooltip)
+2. Reset every sortable button to `newest` (sort order, arrow, and tooltip) and `S` to `default`
 3. Reset search counts
 4. Branch:
    - `Q` is non-empty: trigger Search via `requestAnimationFrame` (preserve query, remove filter)
@@ -213,12 +216,14 @@ If implementation deviates from this spec without an explicit requirement change
 If any of the following occurs, mark it as a regression:
 
 1. `SearchTextInput` `input` or Backspace triggers auto-search.
-2. Re-clicking the same sortable filter does not toggle sort direction.
+2. Re-clicking the same sortable filter does not toggle sort direction (with `S = default`).
 3. Clicking `FilterClearButton` with non-empty `Q` does not re-search while preserving query.
 4. Clicking `SearchClearTextButton` with `F != none` does not re-run same filter with empty query.
 5. `SearchClearTextButton` visibility condition is no longer `Q.trim().length > 0`.
 6. `FilterClearButton` visibility formula deviates from Section 4.2.
 7. Filter model is no longer single-select (multiple active filters at once).
+8. With `S = default`, any result order differs from the order the filter buttons and text search give on their own.
+9. The `SortDropdown` label names a sort that is not the one on screen.
 
 ---
 
@@ -289,7 +294,7 @@ In instant mode, plain text search is fully supported. Filters fall into two tie
 
 **Conditionally unlocked** (work locally on the instant subset once the session is complete): `random`, `links`, `likes`, `replied`, `timestamp`, `sortFirst`, `images`.
 
-A session is **complete** when all of: session active, ≥1 result, and no `nextPageToken` remaining (single-page result, or every API page fetched via show-more). Unlocked filters then run **locally** over the instant result set — no API call — and `sortFirst`, `links`, `images`, `timestamp` order by `publishedAt` date instead of load order (Data API results are relevance-ordered, not load-ordered). `timestamp` only takes this date-order path when `sortTimestamp=false` (default); with `sortTimestamp=true` it still orders by the in-comment video timestamp, unaffected by this fix. This date-order fix is scoped to the instant local pipeline only (`preferPublishedAtOrder` opt-in in `commentsSearch.ts`): a full "Enable" Data API archive load shares the same transform (so it also carries `publishedAtMs`) but goes through the general `runSearch` path, which never opts in — its ordering, like full-archive Innertube ordering, is unchanged. Clearing an active filter on the same query also re-renders locally instead of re-hitting the API.
+A session is **complete** when all of: session active, ≥1 result, and no `nextPageToken` remaining (single-page result, or every API page fetched via show-more). Unlocked filters then run **locally** over the instant result set — no API call — and `sortFirst`, `links`, `images`, `timestamp` order by `publishedAt` date instead of load order (Data API results are relevance-ordered, not load-ordered). `timestamp` only takes this date-order path when `sortTimestamp=false` (default); with `sortTimestamp=true` it still orders by the in-comment video timestamp, unaffected by this fix. This date-order fix is scoped to the instant local pipeline only (`preferPublishedAtOrder` opt-in of `sortComments` in `resultSort.ts`): a full "Enable" Data API archive load shares the same transform (so it also carries `publishedAtMs`) but goes through the general `runSearch` path, which never opts in — its ordering, like full-archive Innertube ordering, is unchanged. Clearing an active filter on the same query also re-renders locally instead of re-hitting the API.
 
 Unlockable filters **re-degrade** (upgrade modal on click) when: the session is incomplete (unfetched pages remain), the query text no longer matches the session query, or the session is cleared/reset.
 
@@ -424,3 +429,51 @@ whose local replies fall short of that total triggers a background fetch instead
    locally.
 7. **Abort / other errors**: an `AbortError` restores the button silently; any other error
    restores the button and logs via `console.error`. Neither renders a replies block.
+
+---
+
+## 13. Sort Dropdown (MUST)
+
+Filter buttons decide **which** results show; the dropdown decides their **order**. Exactly one order is in effect at any time, and the dropdown names it. Ordering lives in `search/resultSort.ts`; the dropdown and its rules live in `features/sortDropdown.ts`.
+
+### 13.1 Options
+
+| Option | Order |
+| --- | --- |
+| Default | Each filter button's own `newest/oldest` state, the `sortTimestamp` option, text-search relevance, and instant-mode order, as described in the sections above |
+| Newest / Oldest | Comments: load order (Instant: `publishedAt`). Chat / transcript: latest in the stream first / earliest first |
+| Most liked | Numeric like count, descending; a missing count is 0 |
+| Most replies | Reply count, descending |
+| Longest | Characters in the full text, descending |
+
+Ties are broken newest first. Filter buttons label the start-of-video order of chat and transcript "(Newest)"; the dropdown's Newest puts the latest message or cue first instead.
+
+### 13.2 Interaction with Filters and Search
+
+1. `S != default`: every filter and text search uses `S`. Button arrows and the "(Newest)" / "(Oldest)" tooltip suffixes are hidden, and re-clicking the active filter does not flip its stored direction.
+2. Back to Default: arrows return with each button's stored direction and the current results are re-ordered at once.
+3. `likes` / `replied` are sorts themselves, so the last click wins: clicking one sets `S = default`; picking a non-default `S` while one is active switches the filter to `sortFirst` ("All").
+4. Picking a non-default `S` with no filter and empty `Q` equals `sortFirst` + `S`.
+5. Picking a sort is an explicit search action like a filter click: it searches with the current `Q` and active filter. A quick filter keeps its forced type.
+6. `FilterClearButton` and a video change reset `S` to Default. `SearchClearTextButton` and new searches keep it.
+7. Rebuilding `#ycs-btn-panel` (settings change) keeps the dropdown first with its state.
+
+### 13.3 Where a Sort Does Not Apply
+
+Never pretend to sort, and never hide results.
+
+| Case | Behavior |
+| --- | --- |
+| `random`, `timestampViz` active | Dropdown disabled; `S` is kept and applies again with the next filter |
+| Results are only chat or transcript (type `chat` / `video`, quick filters, or an `all` run that found chat or transcript results but no comments, e.g. `donated` with no Super Thanks) | Most liked / Most replies disabled in the menu. If already selected, results stay in time order and the button reads `Sort: By time (no likes here)` |
+| Comments mixed with chat / transcript | Comments follow `S`; a section that does not support it stays in time order under a `… · by time` note |
+
+### 13.4 Instant Mode
+
+1. `S` orders the loaded matches. While the session is incomplete the status line adds `only loaded matches are sorted`.
+2. Picking a sort while `Q` still matches the session query re-orders loaded pages locally, with no API call; pages fetched later are merged into the same order.
+3. Picking a sort that needs a degraded filter (rule 13.2.4 in browse mode) opens the upgrade modal; canceling restores the previous `S`.
+
+### 13.5 Keyboard
+
+`Tab` reaches the button; `Enter` / `Space` open the menu and pick an item; `↑` / `↓` move through available items; `Esc` closes. These keys must not reach YouTube's player shortcuts.

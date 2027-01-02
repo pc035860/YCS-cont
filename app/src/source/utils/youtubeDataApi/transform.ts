@@ -353,7 +353,7 @@ function transformApiCommentToRenderer(
     }
 
     // Persist publish date for local instant-pipeline ordering (relevance-ordered instant
-    // results otherwise lose date order — see commentsSearch.ts sortByLoadOrderOrPublishedDate).
+    // results otherwise lose date order — see resultSort.ts sortComments).
     // Set for every Data API-sourced comment (Instant searchTerms AND a full "Enable" archive
     // load share this transform) — the consuming sort only acts on it when explicitly opted in
     // via `preferPublishedAtOrder`, so a full Data API archive load's ordering is unaffected.

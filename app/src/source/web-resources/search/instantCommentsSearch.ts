@@ -1,12 +1,14 @@
 import type { CommentItem, ICommentsFuseResult } from '../../utils/interfaces/i_types';
 import { requestYouTubeApiCommentSearch } from '../handlers/youtubeDataApiHandler';
 import type { CommentsSearchResult } from './commentsSearch';
-import { isInstantSessionComplete } from './instantSearchGate';
-import { buildInstantResultsStatusHtml, buildInstantStatusText } from './instantSearchUi';
+import { buildInstantStatusText } from './instantSearchUi';
+import { sortComments } from './resultSort';
+import type { SortMode } from './resultSort';
 import {
     createInitialRemoteSearch,
     getController,
     getRemoteSearch,
+    getSortMode,
     resetController,
     resetRemoteSearch,
     setRemoteSearch,
@@ -104,7 +106,7 @@ export async function runInstantCommentSearch(
     const session = buildInitialRemoteSearchSession(trimmed, indexedItems, response);
 
     const nextState = setRemoteSearch(state, session);
-    const result = buildInstantSearchResult(trimmed, indexedItems);
+    const result = buildInstantSearchResult(trimmed, indexedItems, getSortMode(state));
 
     return {
         state: nextState,
@@ -136,18 +138,10 @@ export function mergeInstantPageResults(existing: CommentItem[], incoming: Comme
 export async function fetchNextInstantSearchPage(
     state: WebResourcesState,
     videoId: string
-): Promise<{ state: WebResourcesState; appendedCount: number; statusHtml: string }> {
+): Promise<{ state: WebResourcesState; appendedCount: number }> {
     const session = getRemoteSearch(state);
     if (!session.active || !session.pageToken) {
-        return {
-            state,
-            appendedCount: 0,
-            statusHtml: buildInstantResultsStatusHtml(
-                session.query,
-                session.results.length,
-                isInstantSessionComplete(state)
-            )
-        };
+        return { state, appendedCount: 0 };
     }
 
     const controller = getController(state);
@@ -172,15 +166,19 @@ export async function fetchNextInstantSearchPage(
     const nextSession = mergeRemoteSearchSession(session, merged, response);
 
     const nextState = setRemoteSearch(state, nextSession);
-    return {
-        state: nextState,
-        appendedCount: response.items.length,
-        statusHtml: buildInstantResultsStatusHtml(session.query, merged.length, !response.nextPageToken)
-    };
+    return { state: nextState, appendedCount: response.items.length };
 }
 
-export function buildInstantSearchResult(query: string, items: CommentItem[]): CommentsSearchResult {
-    const fuseResults = toFuseResults(items);
+export function buildInstantSearchResult(
+    query: string,
+    items: CommentItem[],
+    sortMode: SortMode = 'default'
+): CommentsSearchResult {
+    const relevanceOrdered = toFuseResults(items);
+    const fuseResults =
+        sortMode === 'default'
+            ? relevanceOrdered
+            : sortComments(relevanceOrdered, sortMode, { preferPublishedAtOrder: true });
     const trimmed = query.trim();
     return {
         results: fuseResults,
