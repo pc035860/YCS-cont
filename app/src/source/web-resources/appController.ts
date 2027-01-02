@@ -181,7 +181,7 @@ import { runSearch as runCommentsSearch, runSearchOnComments, clearCommentsFuseC
 import type { CommentsSearchResult } from './search/commentsSearch';
 import { runSearch as runChatSearch, clearChatFuseCache } from './search/chatSearch';
 import { runSearch as runTranscriptSearch, clearTranscriptFuseCache } from './search/transcriptSearch';
-import { isSortSupported } from './search/resultSort';
+import { isSortSupported, resolveSortMode } from './search/resultSort';
 import type { ResultSource, SortMode } from './search/resultSort';
 import { SearchContext, SortOrder } from './search/types';
 import { renderCommentsResult, renderChatResult, renderTranscriptResult } from './ui/render';
@@ -749,6 +749,7 @@ export function initApp(): void {
 
         const isInstantSessionActive = (): boolean => getRemoteSearch(state).active;
         const isSortOverridden = (): boolean => getSortMode(state) !== 'default';
+        const getEffectiveSortMode = (param?: IParamSearch): SortMode => resolveSortMode(getSortMode(state), param);
         const isInstantDegradedMode = (): boolean => isInstantSessionActive() || isInstantBrowseMode(state);
 
         /**
@@ -1190,7 +1191,11 @@ export function initApp(): void {
 
             /** Single render of the current merged result list (both handlers share this tail). */
             const renderMergedResults = (): void => {
-                const refreshed = buildInstantSearchResult(query, getRemoteSearch(state).results, getSortMode(state));
+                const refreshed = buildInstantSearchResult(
+                    query,
+                    getRemoteSearch(state).results,
+                    getEffectiveSortMode()
+                );
                 const stateAccessor = getInstantResultAccessor();
                 renderCommentsResult(selector, refreshed, {
                     stateAccessor,
@@ -2519,7 +2524,7 @@ export function initApp(): void {
         document.addEventListener('click', handleDocumentClick);
 
         const runCommentsPipeline = (selector: string, query: string, param?: IParamSearch) => {
-            const context = buildSearchContext(getSortMode(state));
+            const context = buildSearchContext(getEffectiveSortMode(param));
             const result = runCommentsSearch(query, param, state, context);
 
             const stateAccessor = {
@@ -2542,7 +2547,7 @@ export function initApp(): void {
             query: string,
             param?: IParamSearch
         ): CommentsSearchResult => {
-            const context = buildSearchContext(getSortMode(state));
+            const context = buildSearchContext(getEffectiveSortMode(param));
             const result = runSearchOnComments('', param, getRemoteSearch(state).results, context, {
                 preferPublishedAtOrder: true
             });
@@ -2565,7 +2570,7 @@ export function initApp(): void {
         }
 
         const runChatPipeline = (selector: string, query: string, param?: IParamSearch) => {
-            const context = buildSearchContext(getSortMode(state));
+            const context = buildSearchContext(getEffectiveSortMode(param));
             const result = runChatSearch(query, param, state, context);
 
             renderChatResult(selector, result);
@@ -2601,7 +2606,7 @@ export function initApp(): void {
         };
 
         const runTranscriptPipeline = (selector: string, query: string, param?: IParamSearch) => {
-            const context = buildSearchContext(getSortMode(state));
+            const context = buildSearchContext(getEffectiveSortMode(param));
             const result = runTranscriptSearch(query, param, state, context);
 
             renderTranscriptResult(selector, result);
@@ -2677,7 +2682,7 @@ export function initApp(): void {
 
             /** Say so beside a section that has to ignore the picked sort. */
             const noteTimeOrder = (section: HTMLElement, source: ResultSource, name: string): void => {
-                if (isSortSupported(source, getSortMode(state)) || !section.hasChildNodes()) return;
+                if (isSortSupported(source, getEffectiveSortMode(param)) || !section.hasChildNodes()) return;
                 const note = document.createElement('div');
                 note.className = 'ycs-title ycs-sort-note';
                 note.textContent = `${name} · by time`;

@@ -11,6 +11,7 @@ export const SORT_OPTIONS: Array<{ mode: SortMode; label: string }> = [
     { mode: 'default', label: 'Default' },
     { mode: 'newest', label: 'Newest' },
     { mode: 'oldest', label: 'Oldest' },
+    { mode: 'videoTime', label: 'Video time' },
     { mode: 'likes', label: 'Most liked' },
     { mode: 'replies', label: 'Most replies' },
     { mode: 'longest', label: 'Longest' }
@@ -40,7 +41,15 @@ export function isSortingFilter(filter?: FilterParamKey | null): boolean {
 }
 
 export function isSortModeAvailable(mode: SortMode, scope: SortScope): boolean {
+    if (mode === 'videoTime' && scope.filter !== 'timestamp') return false;
     return scope.hasComments || isSortSupported('chat', mode);
+}
+
+const VIDEO_TIME_REASON = 'Only comments with time stamps have a video time';
+
+function getUnavailableReason(mode: SortMode): string {
+    if (mode === 'videoTime') return VIDEO_TIME_REASON;
+    return `Chat and transcript have no ${mode === 'likes' ? 'likes' : 'replies'}`;
 }
 
 export interface SortButtonView {
@@ -55,6 +64,11 @@ export function describeSortButton(mode: SortMode, scope: SortScope): SortButton
         return { text: `Sort: ${label} ▾`, title: 'Sorting does not apply to this filter', disabled: true };
     }
     if (!isSortModeAvailable(mode, scope)) {
+        if (mode === 'videoTime') {
+            return scope.filter === 'timestamp'
+                ? { text: 'Sort: By time ▾', title: VIDEO_TIME_REASON, disabled: false }
+                : { text: 'Sort: Newest (no video time here) ▾', title: VIDEO_TIME_REASON, disabled: false };
+        }
         const missing = mode === 'likes' ? 'likes' : 'replies';
         return {
             text: `Sort: By time (no ${missing} here) ▾`,
@@ -151,7 +165,7 @@ export function createSortDropdown(deps: SortDropdownDeps): SortDropdown {
             item.classList.toggle('ycs_disabled', !available);
             item.setAttribute('aria-checked', String(active));
             item.setAttribute('aria-disabled', String(!available));
-            item.title = available ? '' : `Chat and transcript have no ${mode === 'likes' ? 'likes' : 'replies'}`;
+            item.title = available ? '' : getUnavailableReason(mode);
         }
     };
 

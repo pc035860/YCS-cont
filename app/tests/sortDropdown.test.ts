@@ -75,6 +75,26 @@ test('describeSortButton: shows the sort in effect', () => {
     assert.equal(isSortModeAvailable('newest', chatScope), true);
 });
 
+test('Video time: available with the Time stamps filter, shown as Newest with any other', () => {
+    const text = (scope: SortScope): string => describeSortButton('videoTime', scope).text;
+    const withFilter = (filter?: SortScope['filter'], hasComments = true): SortScope => ({ filter, hasComments });
+
+    assert.equal(isSortModeAvailable('videoTime', withFilter('timestamp')), true);
+    assert.equal(text(withFilter('timestamp')), 'Sort: Video time ▾');
+
+    for (const scope of [withFilter(), withFilter('images'), withFilter('likes'), withFilter('quickChat', false)]) {
+        assert.equal(isSortModeAvailable('videoTime', scope), false);
+        assert.equal(text(scope), 'Sort: Newest (no video time here) ▾');
+    }
+
+    // Time stamps found only in chat or transcript.
+    assert.equal(isSortModeAvailable('videoTime', withFilter('timestamp', false)), false);
+    assert.equal(text(withFilter('timestamp', false)), 'Sort: By time ▾');
+
+    const random = describeSortButton('videoTime', withFilter('random'));
+    assert.deepEqual([random.text, random.disabled], ['Sort: Video time ▾', true]);
+});
+
 /** A full stored list: the given ids enabled and in front, every other button off. */
 function buttons(...enabledIds: string[]): FilterButtonSetting[] {
     return [
@@ -286,6 +306,9 @@ test('sort dropdown: unavailable sorts cannot be picked', () => {
 
         setScope(allScope);
         dropdown.sync();
+        const videoTime = dropdown.menu.querySelector<HTMLElement>('[data-value="videoTime"]');
+        assert.equal(videoTime?.getAttribute('aria-disabled'), 'true');
+        assert.equal(videoTime?.title, 'Only comments with time stamps have a video time');
         assert.equal(likes?.getAttribute('aria-disabled'), 'false', 'an open menu follows the results');
 
         setScope({ filter: 'random', hasComments: true });

@@ -1,10 +1,13 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 
+import { GlobalStore } from '../src/source/utils/common';
+import { transformThreadToCommentItems } from '../src/source/utils/youtubeDataApi/transform';
 import { runSearchOnComments } from '../src/source/web-resources/search/commentsSearch';
 import { buildInstantSearchResult } from '../src/source/web-resources/search/instantCommentsSearch';
 import {
     isSortSupported,
+    resolveSortMode,
     sortChatResults,
     sortComments,
     sortTranscriptResults
@@ -74,6 +77,136 @@ test('sortComments: orders by each criterion and breaks ties newest first', () =
     assert.deepEqual(ids(sortComments(entries, 'likes')), ['mid', 'new', 'old', 'none']);
     assert.deepEqual(ids(sortComments(entries, 'replies')), ['mid', 'old', 'new', 'none']);
     assert.deepEqual(ids(sortComments(entries, 'longest')), ['mid', 'old', 'none', 'new']);
+});
+
+/** A comment whose text mentions these video times, in order (as both loaders store them). */
+function makeTimedComment(
+    id: string,
+    index: number,
+    times: Array<number | string>,
+    publishedAtMs?: number
+): CommentItem {
+    const item = makeComment(id, index, { publishedAtMs });
+    item.commentRenderer.isTimeLine = 'timeline';
+    item.commentRenderer.contentText = {
+        fullText: id,
+        runs: [
+            // Channel and plain links are stored with -1 or without a time.
+            { text: '@user', navigationEndpoint: { watchEndpoint: { startTimeSeconds: -1 } } },
+            { text: 'link', navigationEndpoint: {} },
+            ...times.map((time) => ({
+                text: Number(time) === 0 ? '0:00' : String(time),
+                navigationEndpoint: { watchEndpoint: { startTimeSeconds: time as number } }
+            }))
+        ]
+    };
+    return item;
+}
+
+test('sortComments: video time uses the first time in the text, 0:00 counts, ties go newest first', () => {
+    const entries = toEntries([
+        makeTimedComment('none', 0, []),
+        makeTimedComment('9s', 1, [9, 1]),
+        makeTimedComment('10s-old', 5, [10]),
+        makeTimedComment('10s-new', 2, ['10']),
+        makeTimedComment('0s', 4, [0, 500])
+    ]);
+
+    assert.deepEqual(ids(sortComments(entries, 'videoTime')), ['0s', '9s', '10s-new', '10s-old', 'none']);
+});
+
+test('sortComments: a link to the video without a time is not a video time', () => {
+    const withLink = (id: string, index: number, url: string, times: number[] = []): CommentItem => {
+        const item = makeTimedComment(id, index, times);
+        item.commentRenderer.contentText?.runs?.unshift({
+            text: url,
+            navigationEndpoint: { watchEndpoint: { startTimeSeconds: 0 } }
+        });
+        return item;
+    };
+    const entries = toEntries([
+        withLink('link', 0, 'https://youtu.be/video123456?si=abc'),
+        withLink('link+20s', 1, 'https://youtu.be/video123456', [20]),
+        makeTimedComment('10s', 2, [10]),
+        withLink('t=0', 3, 'https://youtu.be/video123456?t=0'),
+        withLink('unreadable', 4, 'https://youtu.be/video123456?t=0abc')
+    ]);
+
+    assert.deepEqual(ids(sortComments(entries, 'videoTime')), ['t=0', '10s', 'link+20s', 'link', 'unreadable']);
+});
+
+test('runSearchOnComments: Video time wins over the sortTimestamp option, which still drives Default', () => {
+    const items = [
+        makeTimedComment('late', 0, [90]),
+        makeTimedComment('early', 1, [5]),
+        makeTimedComment('mid', 2, [30])
+    ];
+    const order = (sortMode: SortMode, button: SortOrder, query = ''): string[] =>
+        ids(
+            runSearchOnComments(
+                query,
+                { timestamp: true },
+                items,
+                makeContext(sortMode, { ycs_btn_timestamps: button })
+            ).results
+        );
+
+    try {
+        for (const option of [false, true]) {
+            GlobalStore.sortTimestamp = option;
+            assert.deepEqual(order('videoTime', 'oldest'), ['early', 'mid', 'late']);
+            assert.deepEqual(order('videoTime', 'newest', 'late'), ['late']);
+            assert.deepEqual(order('default', 'newest'), option ? ['early', 'mid', 'late'] : ['late', 'early', 'mid']);
+            assert.deepEqual(order('default', 'oldest'), option ? ['late', 'mid', 'early'] : ['mid', 'early', 'late']);
+        }
+    } finally {
+        delete GlobalStore.sortTimestamp;
+    }
+});
+
+test('sortComments: video time reads comments loaded through the YouTube Data API', () => {
+    const fromApi = (id: string, index: number, textDisplay: string): CommentItem => {
+        const snippet = {
+            textDisplay,
+            authorDisplayName: 'user',
+            authorProfileImageUrl: '',
+            authorChannelUrl: '',
+            likeCount: 0,
+            publishedAt: '2026-01-01T00:00:00Z'
+        };
+        const thread = { id, snippet: { topLevelComment: { id, snippet }, totalReplyCount: 0 } };
+        const [item] = transformThreadToCommentItems(thread as any, 'video123456');
+        return { ...item, _index: index };
+    };
+    const items = [
+        fromApi('late', 0, 'see <a href="https://www.youtube.com/watch?v=video123456&amp;t=83">1:23</a>'),
+        fromApi('start', 1, 'from 0:00 on'),
+        fromApi('mid', 2, 'at 0:42'),
+        fromApi('none', 3, 'no time'),
+        // How the API really returns 0:00: a link without a time.
+        fromApi(
+            'zero-chapter',
+            5,
+            '<a href="https://www.youtube.com/watch?v=video123456">0:00</a> intro, <a href="https://www.youtube.com/watch?v=video123456&amp;t=20">0:20</a>'
+        ),
+        fromApi(
+            'zero-link',
+            4,
+            '<a href="https://www.youtube.com/watch?v=video123456&amp;t=0">https://www.youtube.com/watch?v=video123456&amp;t=0</a>'
+        )
+    ];
+
+    const result = runSearchOnComments('', { timestamp: true }, items, makeContext('videoTime'), {
+        preferPublishedAtOrder: true
+    });
+    assert.deepEqual(ids(result.results), ['start', 'zero-chapter', 'zero-link', 'mid', 'late']);
+});
+
+test('resolveSortMode: Video time applies to the Time stamps filter only and is Newest elsewhere', () => {
+    assert.equal(resolveSortMode('videoTime', { timestamp: true }), 'videoTime');
+    assert.equal(resolveSortMode('videoTime', { images: true }), 'newest');
+    assert.equal(resolveSortMode('videoTime'), 'newest');
+    assert.equal(resolveSortMode('likes', { images: true }), 'likes');
 });
 
 test('sortComments: does not reorder the input list', () => {
@@ -165,6 +298,7 @@ test('isSortSupported: only comments have like and reply counts', () => {
     for (const source of ['chat', 'transcript'] as const) {
         assert.equal(isSortSupported(source, 'likes'), false);
         assert.equal(isSortSupported(source, 'replies'), false);
+        assert.equal(isSortSupported(source, 'videoTime'), false);
         assert.equal(isSortSupported(source, 'longest'), true);
     }
     assert.equal(isSortSupported('comments', 'likes'), true);
@@ -197,6 +331,7 @@ test('sortChatResults: newest is the latest message, unsupported sorts stay in t
     assert.deepEqual(order('longest'), [0, 1, 2]);
     assert.deepEqual(order('likes'), order('oldest'));
     assert.deepEqual(order('replies'), order('oldest'));
+    assert.deepEqual(order('videoTime'), order('oldest'));
 });
 
 test('sortTranscriptResults: sorts by cue time or length, unsupported sorts stay in time order', () => {
@@ -218,4 +353,5 @@ test('sortTranscriptResults: sorts by cue time or length, unsupported sorts stay
     assert.deepEqual(order('newest'), [1, 0, 2]);
     assert.deepEqual(order('longest'), [0, 2, 1]);
     assert.deepEqual(order('likes'), [2, 0, 1]);
+    assert.deepEqual(order('videoTime'), [2, 0, 1]);
 });

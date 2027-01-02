@@ -30,7 +30,7 @@ If implementation deviates from this spec without an explicit requirement change
 - `Q`: `SearchTextInput.value.trim()`
 - `F`: current active filter (`none` if no active filter)
 - `T`: selected search type (`comments/chat/video/all`)
-- `S`: selected sort (`default/newest/oldest/likes/replies/longest`), held in `state.sortMode`
+- `S`: selected sort (`default/newest/oldest/videoTime/likes/replies/longest`), held in `state.sortMode`
 - `R_total`: total search result count (comments + chat + transcript)
 
 ---
@@ -442,6 +442,7 @@ Filter buttons decide **which** results show; the dropdown decides their **order
 | --- | --- |
 | Default | Each filter button's own `newest/oldest` state, the `sortTimestamp` option, text-search relevance, and instant-mode order, as described in the sections above |
 | Newest / Oldest | Comments: load order (Instant: `publishedAt`). Chat / transcript: latest in the stream first / earliest first |
+| Video time | First video time mentioned in the comment text, from the start of the video (`0:00` is valid). A link to the video without a time has none and goes last. Time stamps filter only |
 | Most liked | Numeric like count, descending; a missing count is 0 |
 | Most replies | Reply count, descending |
 | Longest | Characters in the full text, descending |
@@ -451,12 +452,13 @@ Ties are broken newest first. Filter buttons label the start-of-video order of c
 ### 13.2 Interaction with Filters and Search
 
 1. `S != default`: every filter and text search uses `S`. Button arrows and the "(Newest)" / "(Oldest)" tooltip suffixes are hidden, and re-clicking the active filter does not flip its stored direction.
-2. Back to Default: arrows return with each button's stored direction and the current results are re-ordered at once.
-3. `likes` / `replied` are sorts themselves, so the last click wins: clicking one sets `S = default`; picking a non-default `S` while one is active switches the filter to `sortFirst` ("All").
-4. Picking a non-default `S` with no filter and empty `Q` equals `sortFirst` + `S`.
-5. Picking a sort is an explicit search action like a filter click: it searches with the current `Q` and active filter. A quick filter keeps its forced type.
-6. `FilterClearButton` and a video change reset `S` to Default. `SearchClearTextButton` and new searches keep it.
-7. Rebuilding `#ycs-btn-panel` keeps the dropdown's state and puts it where the button list says (Section 13.6).
+2. Video time follows the dropdown whether the `sortTimestamp` option is on or off. That option only affects Default.
+3. Back to Default: arrows return with each button's stored direction and the current results are re-ordered at once.
+4. `likes` / `replied` are sorts themselves, so the last click wins: clicking one sets `S = default`; picking a non-default `S` while one is active switches the filter to `sortFirst` ("All").
+5. Picking a non-default `S` with no filter and empty `Q` equals `sortFirst` + `S`.
+6. Picking a sort is an explicit search action like a filter click: it searches with the current `Q` and active filter. A quick filter keeps its forced type.
+7. `FilterClearButton` and a video change reset `S` to Default. `SearchClearTextButton` and new searches keep it.
+8. Rebuilding `#ycs-btn-panel` keeps the dropdown's state and puts it where the button list says (Section 13.6).
 
 ### 13.3 Where a Sort Does Not Apply
 
@@ -466,13 +468,15 @@ Never pretend to sort, and never hide results.
 | --- | --- |
 | `random`, `timestampViz` active | Dropdown disabled; `S` is kept and applies again with the next filter |
 | Results are only chat or transcript (type `chat` / `video`, quick filters, or an `all` run that found chat or transcript results but no comments, e.g. `donated` with no Super Thanks) | Most liked / Most replies disabled in the menu. If already selected, results stay in time order and the button reads `Sort: By time (no likes here)` |
+| Video time selected, any filter other than `timestamp` (or none) | The menu item is disabled, with the reason as its tooltip. The run uses Newest and the button reads `Sort: Newest (no video time here)`; the next `timestamp` run uses Video time again |
+| Video time selected, `timestamp` found only chat or transcript results | Time order; the button reads `Sort: By time` |
 | Comments mixed with chat / transcript | Comments follow `S`; a section that does not support it stays in time order under a `… · by time` note |
 
 ### 13.4 Instant Mode
 
 1. `S` orders the loaded matches. While the session is incomplete the status line adds `only loaded matches are sorted`.
 2. Picking a sort while `Q` still matches the session query re-orders loaded pages locally, with no API call; pages fetched later are merged into the same order.
-3. Picking a sort that needs a degraded filter (rule 13.2.4 in browse mode) opens the upgrade modal; canceling restores the previous `S`.
+3. Picking a sort that needs a degraded filter (rule 13.2.5 in browse mode) opens the upgrade modal; canceling restores the previous `S`.
 
 ### 13.5 Keyboard
 

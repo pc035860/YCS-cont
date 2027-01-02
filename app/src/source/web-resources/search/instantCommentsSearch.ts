@@ -2,7 +2,7 @@ import type { CommentItem, ICommentsFuseResult } from '../../utils/interfaces/i_
 import { requestYouTubeApiCommentSearch } from '../handlers/youtubeDataApiHandler';
 import type { CommentsSearchResult } from './commentsSearch';
 import { buildInstantStatusText } from './instantSearchUi';
-import { sortComments } from './resultSort';
+import { resolveSortMode, sortComments } from './resultSort';
 import type { SortMode } from './resultSort';
 import {
     createInitialRemoteSearch,
@@ -106,7 +106,7 @@ export async function runInstantCommentSearch(
     const session = buildInitialRemoteSearchSession(trimmed, indexedItems, response);
 
     const nextState = setRemoteSearch(state, session);
-    const result = buildInstantSearchResult(trimmed, indexedItems, getSortMode(state));
+    const result = buildInstantSearchResult(trimmed, indexedItems, resolveSortMode(getSortMode(state)));
 
     return {
         state: nextState,

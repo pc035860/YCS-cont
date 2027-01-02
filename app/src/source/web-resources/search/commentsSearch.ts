@@ -21,7 +21,7 @@ import type { FilterConfig } from '../../utils/filters/types';
 import type { CommentItem, ICommentsFuseResult, IParamSearch } from '../../utils/interfaces/i_types';
 import { getComments } from '../state';
 import type { WebResourcesState } from '../state';
-import { sortComments } from './resultSort';
+import { getFirstTimestamp, sortComments } from './resultSort';
 import type { SearchContext, SortOrder } from './types';
 import { GlobalStore } from '../../utils/common';
 
@@ -188,16 +188,6 @@ const SORTABLE_FILTERS: SortableFilter[] = [
         label: 'All'
     }
 ];
-
-function getFirstTimestamp(entry: ICommentsFuseResult): number {
-    const runs = (entry.item as any).commentRenderer?.contentText?.runs ?? [];
-    for (const run of runs) {
-        if (run.navigationEndpoint?.watchEndpoint?.startTimeSeconds >= 0) {
-            return run.navigationEndpoint.watchEndpoint.startTimeSeconds * 1000;
-        }
-    }
-    return 0;
-}
 
 /**
  * Core search pipeline over an explicit comments array — extracted so the instant local
