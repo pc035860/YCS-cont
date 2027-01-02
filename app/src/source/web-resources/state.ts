@@ -1,7 +1,8 @@
 import type { ChatItem, CommentItem, TranscriptData, TranscriptTrackInfo } from '../utils/interfaces/i_types';
 import { CommentSortOrder } from '../utils/interfaces/i_types';
 import type { ChatSource } from './services/cacheService';
-import type { SortMode } from './search/resultSort';
+import { DEFAULT_SORT } from './search/resultSort';
+import type { ResultSort } from './search/resultSort';
 
 export interface CountBuckets {
     comments: number;
@@ -56,8 +57,8 @@ export interface WebResourcesState {
     /** Default transcript language from the options page; undefined = YouTube's default track. */
     defaultTranscriptLanguage?: string;
     selectedCommentSortOrder: CommentSortOrder;
-    /** Sort dropdown choice for displayed results; resets to `default` with each new video. */
-    sortMode: SortMode;
+    /** Sort dropdown choice for displayed results; resets to Default with each new video. */
+    sort: ResultSort;
     count: CountBuckets;
     countSearch: CountBuckets;
     controller: AbortController;
@@ -111,7 +112,7 @@ export function createState(): WebResourcesState {
         selectedTranscriptLanguage: undefined,
         defaultTranscriptLanguage: undefined,
         selectedCommentSortOrder: CommentSortOrder.NewestFirst,
-        sortMode: 'default',
+        sort: DEFAULT_SORT,
         count: createCounts(),
         countSearch: createCounts(),
         controller: new AbortController(),
@@ -223,14 +224,14 @@ export function setSelectedCommentSortOrder(state: WebResourcesState, sortOrder:
     };
 }
 
-export function getSortMode(state: WebResourcesState): SortMode {
-    return state.sortMode;
+export function getSort(state: WebResourcesState): ResultSort {
+    return state.sort;
 }
 
-export function setSortMode(state: WebResourcesState, sortMode: SortMode): WebResourcesState {
+export function setSort(state: WebResourcesState, sort: ResultSort): WebResourcesState {
     return {
         ...state,
-        sortMode
+        sort
     };
 }
 

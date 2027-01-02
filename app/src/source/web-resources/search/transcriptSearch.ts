@@ -312,8 +312,8 @@ export function runSearch(
         }
     }
 
-    if (context.sortMode && context.sortMode !== 'default') {
-        resultSearch = sortTranscriptResults(resultSearch, context.sortMode);
+    if (context.sort && context.sort.mode !== 'default') {
+        resultSearch = sortTranscriptResults(resultSearch, context.sort);
         buttonStates = {};
     }
 

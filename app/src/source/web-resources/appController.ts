@@ -95,7 +95,7 @@ import {
     getSelectedTranscriptLanguage,
     getEffectiveTranscriptLanguage,
     getSelectedCommentSortOrder,
-    getSortMode,
+    getSort,
     getTranscriptTracks as getStateTranscriptTracks,
     getCounts,
     getSearchCounts,
@@ -107,7 +107,7 @@ import {
     setSelectedTranscriptLanguage,
     setDefaultTranscriptLanguage,
     setSelectedCommentSortOrder,
-    setSortMode,
+    setSort,
     setTranscriptTracks,
     setCount,
     setSearchCount,
@@ -181,8 +181,8 @@ import { runSearch as runCommentsSearch, runSearchOnComments, clearCommentsFuseC
 import type { CommentsSearchResult } from './search/commentsSearch';
 import { runSearch as runChatSearch, clearChatFuseCache } from './search/chatSearch';
 import { runSearch as runTranscriptSearch, clearTranscriptFuseCache } from './search/transcriptSearch';
-import { isSortSupported, resolveSortMode } from './search/resultSort';
-import type { ResultSource, SortMode } from './search/resultSort';
+import { DEFAULT_SORT, isSortSupported, resolveSort } from './search/resultSort';
+import type { ResultSort, ResultSource } from './search/resultSort';
 import { SearchContext, SortOrder } from './search/types';
 import { renderCommentsResult, renderChatResult, renderTranscriptResult } from './ui/render';
 
@@ -286,13 +286,13 @@ type ExtensionMessagePayload =
     | { type: 'YCS_AUTOLOAD' }
     | ({ type?: string } & Record<string, unknown>);
 
-const buildSearchContext = (sortMode: SortMode): SearchContext => {
+const buildSearchContext = (sort: ResultSort): SearchContext => {
     const extendedToggle = document.getElementById('ycs_extended_search') as HTMLInputElement | null;
     const extendedTitle = document.getElementById('ycs_extended_search_title') as HTMLInputElement | null;
     const extendedMain = document.getElementById('ycs_extended_search_main') as HTMLInputElement | null;
 
     return {
-        sortMode,
+        sort,
         extendedSearch: {
             enabled: Boolean(extendedToggle?.checked),
             title: Boolean(extendedTitle?.checked),
@@ -748,8 +748,8 @@ export function initApp(): void {
         let commentLoadGeneration = 0;
 
         const isInstantSessionActive = (): boolean => getRemoteSearch(state).active;
-        const isSortOverridden = (): boolean => getSortMode(state) !== 'default';
-        const getEffectiveSortMode = (param?: IParamSearch): SortMode => resolveSortMode(getSortMode(state), param);
+        const isSortOverridden = (): boolean => getSort(state).mode !== 'default';
+        const getEffectiveSort = (param?: IParamSearch): ResultSort => resolveSort(getSort(state), param);
         const isInstantDegradedMode = (): boolean => isInstantSessionActive() || isInstantBrowseMode(state);
 
         /**
@@ -757,7 +757,7 @@ export function initApp(): void {
          * before the request, so keep a sort picked in the meantime.
          */
         const adoptInstantState = (next: WebResourcesState): void => {
-            state = setSortMode(next, getSortMode(state));
+            state = setSort(next, getSort(state));
         };
 
         /** Status line for the current instant session, listing `count` of its results. */
@@ -1191,11 +1191,7 @@ export function initApp(): void {
 
             /** Single render of the current merged result list (both handlers share this tail). */
             const renderMergedResults = (): void => {
-                const refreshed = buildInstantSearchResult(
-                    query,
-                    getRemoteSearch(state).results,
-                    getEffectiveSortMode()
-                );
+                const refreshed = buildInstantSearchResult(query, getRemoteSearch(state).results, getEffectiveSort());
                 const stateAccessor = getInstantResultAccessor();
                 renderCommentsResult(selector, refreshed, {
                     stateAccessor,
@@ -1425,7 +1421,7 @@ export function initApp(): void {
                     el.classList.add('ycs_btn_active');
                 }
                 if (isSortingFilter(param)) {
-                    state = setSortMode(state, 'default');
+                    state = setSort(state, DEFAULT_SORT);
                 }
             } catch {
                 // Silently ignore DOM manipulation errors
@@ -1523,23 +1519,24 @@ export function initApp(): void {
             sortDropdown.sync();
         };
 
-        const applySortMode = async (mode: SortMode): Promise<void> => {
-            const previousMode = getSortMode(state);
-            const plan = planSortSearch(mode, {
-                filterParam: getActiveFilterParam(),
+        /** Use a sort; `removeFilter` also drops the active filter. */
+        const applySort = async (sort: ResultSort, options: { removeFilter?: boolean } = {}): Promise<void> => {
+            const previousSort = getSort(state);
+            const plan = planSortSearch(sort.mode, {
+                filterParam: options.removeFilter ? undefined : getActiveFilterParam(),
                 hasQuery: getSearchQuery().trim().length > 0,
                 lastRun
             });
-            const forceType = getRerunForceType();
+            const forceType = options.removeFilter ? undefined : getRerunForceType();
 
-            state = setSortMode(state, mode);
+            state = setSort(state, sort);
             sortDropdown.sync();
             if (!plan) return;
 
             if (plan.param && needsInstantUpgrade(plan.param)) {
                 const confirmed = await promptInstantUpgrade(UPGRADE_MODAL_MESSAGE, { filterParam: plan.param });
                 if (!confirmed) {
-                    state = setSortMode(state, previousMode);
+                    state = setSort(state, previousSort);
                     sortDropdown.sync();
                 }
                 return;
@@ -1547,23 +1544,38 @@ export function initApp(): void {
 
             if (plan.param?.sortFirst) {
                 setActiveFilterByElement('sortFirst', document.getElementById('ycs_btn_sort_first') ?? undefined);
+            } else if (options.removeFilter) {
+                setActiveFilterByElement(null);
             }
             state = resetSearchCounts(state);
             executeSearchBasedOnType(plan.param, forceType, { reorderOnly: true });
         };
 
+        /** Re-order the results on screen: same filter, type and query, whatever the search box says by now. */
+        const reorderLastRun = (): void => {
+            if (!lastRun) return;
+            state = resetSearchCounts(state);
+            executeSearchBasedOnType(lastRun.param, lastRun.forceType, { reorderOnly: true, sameRun: lastRun });
+        };
+
         const sortDropdown = createSortDropdown({
-            getMode: () => getSortMode(state),
+            getSort: () => getSort(state),
             getShownScope: () => lastRun?.scope ?? getNextSortScope(),
             getNextScope: getNextSortScope,
-            onSelect: (mode) => void applySortMode(mode),
-            onDisabled: () => {
-                state = setSortMode(state, 'default');
+            onSelect: (mode) => {
+                const current = getSort(state);
+                void applySort(mode === current.mode ? current : { mode, reversed: false });
+            },
+            onToggleDirection: () => {
+                const { mode, reversed } = getSort(state);
+                state = setSort(state, { mode, reversed: !reversed });
                 sortDropdown.sync();
-                if (!lastRun || isSortlessFilter(lastRun.scope.filter)) return;
-                // The rebuilt panel has no active filter, so take the filter from the last run.
-                state = resetSearchCounts(state);
-                executeSearchBasedOnType(lastRun.param, lastRun.forceType, { reorderOnly: true });
+                reorderLastRun();
+            },
+            onDisabled: () => {
+                state = setSort(state, DEFAULT_SORT);
+                sortDropdown.sync();
+                if (!isSortlessFilter(lastRun?.scope.filter)) reorderLastRun();
             },
             closeAllDropdowns: (except) => closeAllDropdowns(except),
             setMenuVisibility: (menu, visible) => setMenuVisibility(menu, visible)
@@ -1574,18 +1586,18 @@ export function initApp(): void {
         const executeSearchBasedOnType = (
             param?: IParamSearch,
             forceType?: ISelectedSearch,
-            options?: { reorderOnly?: boolean }
+            options?: { reorderOnly?: boolean; sameRun?: { type: ISelectedSearch; query: string } }
         ): void => {
-            const query = getSearchQuery();
+            const query = options?.sameRun?.query ?? getSearchQuery();
             searchIntentState.markSearchExecuted();
             syncShortsFooterBySearchState({ debounceResync: true });
 
-            if (param && needsInstantUpgrade(param)) {
+            if (param && !options?.sameRun && needsInstantUpgrade(param)) {
                 void promptInstantUpgrade(UPGRADE_MODAL_MESSAGE, { filterParam: param });
                 return;
             }
 
-            const type = getSearchType(forceType);
+            const type = options?.sameRun?.type ?? getSearchType(forceType);
             lastRun = { param, forceType, type, query, scope: resolveSortScope(type, getFilterKey(param)) };
             sortDropdown.sync();
 
@@ -1612,7 +1624,7 @@ export function initApp(): void {
                 }
                 case 'all':
                 default: {
-                    void searchCommentsAll('#ycs-search-result', param, options?.reorderOnly);
+                    void searchCommentsAll('#ycs-search-result', query, param, options?.reorderOnly);
                     break;
                 }
             }
@@ -1632,6 +1644,7 @@ export function initApp(): void {
                     executeSearch: executeSearchBasedOnType,
                     setActiveFilter: setActiveFilterByElement,
                     isSortOverridden,
+                    removeFilter: () => void applySort(getSort(state), { removeFilter: true }),
                     buttonConfigs: dynamicButtonConfigs
                 });
             } catch (err) {
@@ -1647,6 +1660,7 @@ export function initApp(): void {
                     executeSearch: executeSearchBasedOnType,
                     setActiveFilter: setActiveFilterByElement,
                     isSortOverridden,
+                    removeFilter: () => void applySort(getSort(state), { removeFilter: true }),
                     buttonConfigs: FILTER_BUTTONS
                 });
             }
@@ -1663,7 +1677,7 @@ export function initApp(): void {
                     try {
                         setActiveFilterByElement(null);
                         resetSortIndicators();
-                        state = setSortMode(state, 'default');
+                        state = setSort(state, DEFAULT_SORT);
                         forgetLastRun();
 
                         state = resetSearchCounts(state);
@@ -2524,7 +2538,7 @@ export function initApp(): void {
         document.addEventListener('click', handleDocumentClick);
 
         const runCommentsPipeline = (selector: string, query: string, param?: IParamSearch) => {
-            const context = buildSearchContext(getEffectiveSortMode(param));
+            const context = buildSearchContext(getEffectiveSort(param));
             const result = runCommentsSearch(query, param, state, context);
 
             const stateAccessor = {
@@ -2547,7 +2561,7 @@ export function initApp(): void {
             query: string,
             param?: IParamSearch
         ): CommentsSearchResult => {
-            const context = buildSearchContext(getEffectiveSortMode(param));
+            const context = buildSearchContext(getEffectiveSort(param));
             const result = runSearchOnComments('', param, getRemoteSearch(state).results, context, {
                 preferPublishedAtOrder: true
             });
@@ -2570,7 +2584,7 @@ export function initApp(): void {
         }
 
         const runChatPipeline = (selector: string, query: string, param?: IParamSearch) => {
-            const context = buildSearchContext(getEffectiveSortMode(param));
+            const context = buildSearchContext(getEffectiveSort(param));
             const result = runChatSearch(query, param, state, context);
 
             renderChatResult(selector, result);
@@ -2606,7 +2620,7 @@ export function initApp(): void {
         };
 
         const runTranscriptPipeline = (selector: string, query: string, param?: IParamSearch) => {
-            const context = buildSearchContext(getEffectiveSortMode(param));
+            const context = buildSearchContext(getEffectiveSort(param));
             const result = runTranscriptSearch(query, param, state, context);
 
             renderTranscriptResult(selector, result);
@@ -2640,6 +2654,7 @@ export function initApp(): void {
         };
         const searchCommentsAll = async (
             selector: string,
+            query: string,
             param?: IParamSearch,
             reorderOnly = false
         ): Promise<void> => {
@@ -2647,7 +2662,6 @@ export function initApp(): void {
             const comments = getComments(state);
             const commentsChat = getCommentsChat(state);
             const commentsTrVideo = getCommentsTrVideo(state);
-            const query = getSearchQuery();
 
             /**
              * Filter support matrix:
@@ -2682,7 +2696,7 @@ export function initApp(): void {
 
             /** Say so beside a section that has to ignore the picked sort. */
             const noteTimeOrder = (section: HTMLElement, source: ResultSource, name: string): void => {
-                if (isSortSupported(source, getEffectiveSortMode(param)) || !section.hasChildNodes()) return;
+                if (isSortSupported(source, getEffectiveSort(param).mode) || !section.hasChildNodes()) return;
                 const note = document.createElement('div');
                 note.className = 'ycs-title ycs-sort-note';
                 note.textContent = `${name} · by time`;

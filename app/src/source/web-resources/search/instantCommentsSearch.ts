@@ -2,13 +2,13 @@ import type { CommentItem, ICommentsFuseResult } from '../../utils/interfaces/i_
 import { requestYouTubeApiCommentSearch } from '../handlers/youtubeDataApiHandler';
 import type { CommentsSearchResult } from './commentsSearch';
 import { buildInstantStatusText } from './instantSearchUi';
-import { resolveSortMode, sortComments } from './resultSort';
-import type { SortMode } from './resultSort';
+import { DEFAULT_SORT, resolveSort, sortComments } from './resultSort';
+import type { ResultSort } from './resultSort';
 import {
     createInitialRemoteSearch,
     getController,
     getRemoteSearch,
-    getSortMode,
+    getSort,
     resetController,
     resetRemoteSearch,
     setRemoteSearch,
@@ -106,7 +106,7 @@ export async function runInstantCommentSearch(
     const session = buildInitialRemoteSearchSession(trimmed, indexedItems, response);
 
     const nextState = setRemoteSearch(state, session);
-    const result = buildInstantSearchResult(trimmed, indexedItems, resolveSortMode(getSortMode(state)));
+    const result = buildInstantSearchResult(trimmed, indexedItems, resolveSort(getSort(state)));
 
     return {
         state: nextState,
@@ -172,13 +172,13 @@ export async function fetchNextInstantSearchPage(
 export function buildInstantSearchResult(
     query: string,
     items: CommentItem[],
-    sortMode: SortMode = 'default'
+    sort: ResultSort = DEFAULT_SORT
 ): CommentsSearchResult {
     const relevanceOrdered = toFuseResults(items);
     const fuseResults =
-        sortMode === 'default'
+        sort.mode === 'default'
             ? relevanceOrdered
-            : sortComments(relevanceOrdered, sortMode, { preferPublishedAtOrder: true });
+            : sortComments(relevanceOrdered, sort, { preferPublishedAtOrder: true });
     const trimmed = query.trim();
     return {
         results: fuseResults,

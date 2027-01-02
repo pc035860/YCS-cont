@@ -401,8 +401,8 @@ export function runSearch(
         }
     }
 
-    if (context.sortMode && context.sortMode !== 'default') {
-        resultSearch = sortChatResults(resultSearch, context.sortMode);
+    if (context.sort && context.sort.mode !== 'default') {
+        resultSearch = sortChatResults(resultSearch, context.sort);
         buttonStates = {};
     }
 

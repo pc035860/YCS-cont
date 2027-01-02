@@ -7,13 +7,13 @@ import { runSearchOnComments } from '../src/source/web-resources/search/comments
 import { buildInstantSearchResult } from '../src/source/web-resources/search/instantCommentsSearch';
 import {
     isSortSupported,
-    resolveSortMode,
+    resolveSort,
     sortChatResults,
     sortComments,
     sortTranscriptResults
 } from '../src/source/web-resources/search/resultSort';
 import type { ChatItem, CommentItem, ICommentsFuseResult } from '../src/source/utils/interfaces/i_types';
-import type { SortMode } from '../src/source/web-resources/search/resultSort';
+import type { ResultSort, SortMode } from '../src/source/web-resources/search/resultSort';
 import type { SearchContext, SortOrder } from '../src/source/web-resources/search/types';
 
 interface CommentOverrides {
@@ -48,12 +48,19 @@ function makeComment(id: string, index: number, overrides: CommentOverrides = {}
     } as CommentItem;
 }
 
-function makeContext(sortMode?: SortMode, buttonOrders: Partial<Record<string, SortOrder>> = {}): SearchContext {
+function makeContext(sort?: SortName, buttonOrders: Partial<Record<string, SortOrder>> = {}): SearchContext {
     return {
-        sortMode,
+        sort: sort && by(sort),
         extendedSearch: { enabled: false, title: false, main: false },
         sortOrders: { comments: buttonOrders, chat: {}, transcript: {} }
     };
+}
+
+/** 'likes' is the sort in its own direction, '-likes' the reversed one. */
+type SortName = SortMode | `-${SortMode}`;
+
+function by(name: SortName): ResultSort {
+    return { mode: name.replace('-', '') as SortMode, reversed: name.startsWith('-') };
 }
 
 function toEntries(items: CommentItem[]): ICommentsFuseResult[] {
@@ -72,11 +79,11 @@ test('sortComments: orders by each criterion and breaks ties newest first', () =
         makeComment('none', 2, { content: '👍👍👍' })
     ]);
 
-    assert.deepEqual(ids(sortComments(entries, 'newest')), ['new', 'mid', 'none', 'old']);
-    assert.deepEqual(ids(sortComments(entries, 'oldest')), ['old', 'none', 'mid', 'new']);
-    assert.deepEqual(ids(sortComments(entries, 'likes')), ['mid', 'new', 'old', 'none']);
-    assert.deepEqual(ids(sortComments(entries, 'replies')), ['mid', 'old', 'new', 'none']);
-    assert.deepEqual(ids(sortComments(entries, 'longest')), ['mid', 'old', 'none', 'new']);
+    assert.deepEqual(ids(sortComments(entries, by('date'))), ['new', 'mid', 'none', 'old']);
+    assert.deepEqual(ids(sortComments(entries, by('-date'))), ['old', 'none', 'mid', 'new']);
+    assert.deepEqual(ids(sortComments(entries, by('likes'))), ['mid', 'new', 'old', 'none']);
+    assert.deepEqual(ids(sortComments(entries, by('replies'))), ['mid', 'old', 'new', 'none']);
+    assert.deepEqual(ids(sortComments(entries, by('length'))), ['mid', 'old', 'none', 'new']);
 });
 
 /** A comment whose text mentions these video times, in order (as both loaders store them). */
@@ -112,7 +119,7 @@ test('sortComments: video time uses the first time in the text, 0:00 counts, tie
         makeTimedComment('0s', 4, [0, 500])
     ]);
 
-    assert.deepEqual(ids(sortComments(entries, 'videoTime')), ['0s', '9s', '10s-new', '10s-old', 'none']);
+    assert.deepEqual(ids(sortComments(entries, by('videoTime'))), ['0s', '9s', '10s-new', '10s-old', 'none']);
 });
 
 test('sortComments: a link to the video without a time is not a video time', () => {
@@ -132,7 +139,7 @@ test('sortComments: a link to the video without a time is not a video time', () 
         withLink('unreadable', 4, 'https://youtu.be/video123456?t=0abc')
     ]);
 
-    assert.deepEqual(ids(sortComments(entries, 'videoTime')), ['t=0', '10s', 'link+20s', 'link', 'unreadable']);
+    assert.deepEqual(ids(sortComments(entries, by('videoTime'))), ['t=0', '10s', 'link+20s', 'link', 'unreadable']);
 });
 
 test('runSearchOnComments: Video time wins over the sortTimestamp option, which still drives Default', () => {
@@ -141,14 +148,10 @@ test('runSearchOnComments: Video time wins over the sortTimestamp option, which 
         makeTimedComment('early', 1, [5]),
         makeTimedComment('mid', 2, [30])
     ];
-    const order = (sortMode: SortMode, button: SortOrder, query = ''): string[] =>
+    const order = (sort: SortName, button: SortOrder, query = ''): string[] =>
         ids(
-            runSearchOnComments(
-                query,
-                { timestamp: true },
-                items,
-                makeContext(sortMode, { ycs_btn_timestamps: button })
-            ).results
+            runSearchOnComments(query, { timestamp: true }, items, makeContext(sort, { ycs_btn_timestamps: button }))
+                .results
         );
 
     try {
@@ -202,16 +205,58 @@ test('sortComments: video time reads comments loaded through the YouTube Data AP
     assert.deepEqual(ids(result.results), ['start', 'zero-chapter', 'zero-link', 'mid', 'late']);
 });
 
-test('resolveSortMode: Video time applies to the Time stamps filter only and is Newest elsewhere', () => {
-    assert.equal(resolveSortMode('videoTime', { timestamp: true }), 'videoTime');
-    assert.equal(resolveSortMode('videoTime', { images: true }), 'newest');
-    assert.equal(resolveSortMode('videoTime'), 'newest');
-    assert.equal(resolveSortMode('likes', { images: true }), 'likes');
+test('resolveSort: Video time applies to the Time stamps filter only and is newest first elsewhere', () => {
+    for (const picked of [by('videoTime'), by('-videoTime')]) {
+        assert.deepEqual(resolveSort(picked, { timestamp: true }), picked);
+        assert.deepEqual(resolveSort(picked, { images: true }), by('date'));
+        assert.deepEqual(resolveSort(picked), by('date'));
+    }
+    assert.deepEqual(resolveSort(by('-likes'), { images: true }), by('-likes'));
+});
+
+test('sortComments: reversed orders keep ties newest first and a missing like count at 0', () => {
+    const entries = toEntries([
+        makeComment('old', 3, { likeCount: 5, replyCount: 2, content: 'aaaa' }),
+        makeComment('new', 0, { likeCount: 5, content: 'aa' }),
+        makeComment('mid', 1, { likeCount: '1.2K', replyCount: 2, content: 'aaaa' }),
+        makeComment('none', 2, { content: 'aaa' })
+    ]);
+
+    assert.deepEqual(ids(sortComments(entries, by('-date'))), ['old', 'none', 'mid', 'new']);
+    assert.deepEqual(ids(sortComments(entries, by('-likes'))), ['none', 'new', 'old', 'mid']);
+    assert.deepEqual(ids(sortComments(entries, by('-replies'))), ['new', 'none', 'mid', 'old']);
+    assert.deepEqual(ids(sortComments(entries, by('-length'))), ['new', 'none', 'mid', 'old']);
+});
+
+test('sortComments: reversed video time still puts comments without a time last', () => {
+    const entries = toEntries([
+        makeTimedComment('none', 0, []),
+        makeTimedComment('0s', 4, [0]),
+        makeTimedComment('10s-old', 5, [10]),
+        makeTimedComment('10s-new', 2, [10]),
+        makeTimedComment('9s', 1, [9])
+    ]);
+    assert.deepEqual(ids(sortComments(entries, by('-videoTime'))), ['10s-new', '10s-old', '9s', '0s', 'none']);
+});
+
+test('runSearchOnComments: Replied keeps only comments with replies and takes the picked sort', () => {
+    const items = [
+        makeComment('no-replies', 0, { likeCount: 99 }),
+        makeComment('few', 1, { likeCount: 7, replyCount: 1 }),
+        makeComment('many', 2, { likeCount: 3, replyCount: 8 })
+    ];
+    const order = (sort: SortName): string[] =>
+        ids(runSearchOnComments('', { replied: true }, items, makeContext(sort)).results);
+
+    assert.deepEqual(order('default'), ['many', 'few']);
+    assert.deepEqual(order('likes'), ['few', 'many']);
+    assert.deepEqual(order('-likes'), ['many', 'few']);
+    assert.deepEqual(order('date'), ['few', 'many']);
 });
 
 test('sortComments: does not reorder the input list', () => {
     const entries = toEntries([makeComment('a', 1, { likeCount: 1 }), makeComment('b', 0, { likeCount: 2 })]);
-    sortComments(entries, 'likes');
+    sortComments(entries, by('likes'));
     assert.deepEqual(ids(entries), ['a', 'b']);
 });
 
@@ -226,7 +271,7 @@ test('sortComments: abbreviated like counts compare by value; a missing count go
         makeComment('2K', 5, { likeCount: '2K', likesForSort: 0 })
     ]);
 
-    assert.deepEqual(ids(sortComments(entries, 'likes')), ['1.2M', '12K', '2K', '1.2K', '999', 'none']);
+    assert.deepEqual(ids(sortComments(entries, by('likes'))), ['1.2M', '12K', '2K', '1.2K', '999', 'none']);
 });
 
 test('runSearchOnComments: the Likes button also ranks abbreviated counts by value', () => {
@@ -290,8 +335,10 @@ test('buildInstantSearchResult: keeps API relevance on Default, sorts loaded mat
     ];
 
     assert.deepEqual(ids(buildInstantSearchResult('q', items).results), ['a', 'b', 'c']);
-    assert.deepEqual(ids(buildInstantSearchResult('q', items, 'newest').results), ['c', 'b', 'a']);
-    assert.deepEqual(ids(buildInstantSearchResult('q', items, 'likes').results), ['c', 'b', 'a']);
+    assert.deepEqual(ids(buildInstantSearchResult('q', items, by('date')).results), ['c', 'b', 'a']);
+    assert.deepEqual(ids(buildInstantSearchResult('q', items, by('likes')).results), ['c', 'b', 'a']);
+    assert.deepEqual(ids(buildInstantSearchResult('q', items, by('-date')).results), ['a', 'b', 'c']);
+    assert.deepEqual(ids(buildInstantSearchResult('q', items, by('-likes')).results), ['a', 'c', 'b']);
 });
 
 test('isSortSupported: only comments have like and reply counts', () => {
@@ -299,7 +346,7 @@ test('isSortSupported: only comments have like and reply counts', () => {
         assert.equal(isSortSupported(source, 'likes'), false);
         assert.equal(isSortSupported(source, 'replies'), false);
         assert.equal(isSortSupported(source, 'videoTime'), false);
-        assert.equal(isSortSupported(source, 'longest'), true);
+        assert.equal(isSortSupported(source, 'length'), true);
     }
     assert.equal(isSortSupported('comments', 'likes'), true);
 });
@@ -323,15 +370,16 @@ test('sortChatResults: newest is the latest message, unsupported sorts stay in t
             }
         } as unknown as ChatItem
     }));
-    const order = (mode: Exclude<SortMode, 'default'>): number[] =>
-        sortChatResults(entries, mode).map((entry) => entry.refIndex);
+    const order = (sort: SortName): number[] => sortChatResults(entries, by(sort)).map((entry) => entry.refIndex);
 
-    assert.deepEqual(order('newest'), [1, 0, 2]);
-    assert.deepEqual(order('oldest'), [2, 0, 1]);
-    assert.deepEqual(order('longest'), [0, 1, 2]);
-    assert.deepEqual(order('likes'), order('oldest'));
-    assert.deepEqual(order('replies'), order('oldest'));
-    assert.deepEqual(order('videoTime'), order('oldest'));
+    assert.deepEqual(order('date'), [1, 0, 2]);
+    assert.deepEqual(order('-date'), [2, 0, 1]);
+    assert.deepEqual(order('length'), [0, 1, 2]);
+    assert.deepEqual(order('likes'), order('-date'));
+    assert.deepEqual(order('-length'), [1, 2, 0]);
+    assert.deepEqual(order('-likes'), order('-date'), 'time order has no reversed form');
+    assert.deepEqual(order('replies'), order('-date'));
+    assert.deepEqual(order('videoTime'), order('-date'));
 });
 
 test('sortTranscriptResults: sorts by cue time or length, unsupported sorts stay in time order', () => {
@@ -347,11 +395,12 @@ test('sortTranscriptResults: sorts by cue time or length, unsupported sorts stay
             }
         } as any
     }));
-    const order = (mode: Exclude<SortMode, 'default'>): number[] =>
-        sortTranscriptResults(entries, mode).map((entry) => entry.refIndex);
+    const order = (sort: SortName): number[] => sortTranscriptResults(entries, by(sort)).map((entry) => entry.refIndex);
 
-    assert.deepEqual(order('newest'), [1, 0, 2]);
-    assert.deepEqual(order('longest'), [0, 2, 1]);
+    assert.deepEqual(order('date'), [1, 0, 2]);
+    assert.deepEqual(order('length'), [0, 2, 1]);
+    assert.deepEqual(order('-length'), [1, 2, 0]);
     assert.deepEqual(order('likes'), [2, 0, 1]);
+    assert.deepEqual(order('-likes'), [2, 0, 1]);
     assert.deepEqual(order('videoTime'), [2, 0, 1]);
 });

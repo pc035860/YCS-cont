@@ -7,8 +7,16 @@ import type {
     IParamSearch
 } from '../../utils/interfaces/i_types';
 
-/** Order picked in the Sort dropdown. `default` leaves ordering to the filter buttons and text search. */
-export type SortMode = 'default' | 'newest' | 'oldest' | 'videoTime' | 'likes' | 'replies' | 'longest';
+/** What the Sort dropdown orders by. `default` leaves ordering to the filter buttons and text search. */
+export type SortMode = 'default' | 'date' | 'videoTime' | 'likes' | 'replies' | 'length';
+
+export interface ResultSort {
+    mode: SortMode;
+    /** Against the mode's own direction: newest, earliest video time, most or longest first. */
+    reversed: boolean;
+}
+
+export const DEFAULT_SORT: ResultSort = { mode: 'default', reversed: false };
 
 export type ResultSource = 'comments' | 'chat' | 'transcript';
 
@@ -18,19 +26,25 @@ export function isSortSupported(source: ResultSource, mode: SortMode): boolean {
 }
 
 /** Sort that a search with these filters really uses: only the Time stamps filter guarantees a video time. */
-export function resolveSortMode(mode: SortMode, filters?: IParamSearch): SortMode {
-    return mode === 'videoTime' && !filters?.timestamp ? 'newest' : mode;
+export function resolveSort(sort: ResultSort, filters?: IParamSearch): ResultSort {
+    return sort.mode === 'videoTime' && !filters?.timestamp ? { mode: 'date', reversed: false } : sort;
 }
 
 function countCharacters(text: unknown): number {
     return typeof text === 'string' ? Array.from(text.trim()).length : 0;
 }
 
-/** Sort a copy, highest key first. Equal keys keep their incoming order. */
-function sortByKeyDesc<T>(list: T[], keyOf: (entry: T) => number): T[] {
+/** Sort a copy by key. Equal keys keep their incoming order; entries without a key go last either way. */
+function sortByKey<T>(list: T[], direction: 'asc' | 'desc', keyOf: (entry: T) => number | undefined): T[] {
+    const sign = direction === 'asc' ? 1 : -1;
     return list
         .map((entry) => ({ entry, key: keyOf(entry) }))
-        .sort((a, b) => b.key - a.key)
+        .sort((a, b) => {
+            if (a.key === undefined || b.key === undefined) {
+                return Number(a.key === undefined) - Number(b.key === undefined);
+            }
+            return sign * (a.key - b.key);
+        })
         .map(({ entry }) => entry);
 }
 
@@ -87,49 +101,49 @@ function sortCommentsNewestFirst(list: ICommentsFuseResult[], preferPublishedAtO
         preferPublishedAtOrder && list.length > 0 && typeof getCommentRenderer(list[0])?.publishedAtMs === 'number';
 
     return usePublishedAt
-        ? sortByKeyDesc(list, (entry) => getCommentRenderer(entry)?.publishedAtMs ?? 0)
-        : sortByKeyDesc(list, (entry) => -(entry.refIndex || 0));
+        ? sortByKey(list, 'desc', (entry) => getCommentRenderer(entry)?.publishedAtMs ?? 0)
+        : sortByKey(list, 'asc', (entry) => entry.refIndex || 0);
 }
 
-/** Single ordering step for comment results; every mode breaks ties newest first. Returns a new array. */
+/** Single ordering step for comment results; ties stay newest first in both directions. Returns a new array. */
 export function sortComments(
     list: ICommentsFuseResult[],
-    mode: Exclude<SortMode, 'default'>,
+    { mode, reversed }: ResultSort,
     options?: { preferPublishedAtOrder?: boolean }
 ): ICommentsFuseResult[] {
     const newestFirst = sortCommentsNewestFirst(list, options?.preferPublishedAtOrder === true);
+    const highestFirst = reversed ? 'asc' : 'desc';
 
     switch (mode) {
-        case 'oldest':
-            return newestFirst.reverse();
         case 'videoTime':
-            return sortByKeyDesc(newestFirst, (entry) => -(getMentionedVideoTime(entry) ?? Number.MAX_VALUE));
+            return sortByKey(newestFirst, reversed ? 'desc' : 'asc', getMentionedVideoTime);
         case 'likes':
-            return sortByKeyDesc(newestFirst, (entry) => readLikeCount(getCommentRenderer(entry)));
+            return sortByKey(newestFirst, highestFirst, (entry) => readLikeCount(getCommentRenderer(entry)));
         case 'replies':
-            return sortByKeyDesc(newestFirst, (entry) => readReplyCount(getCommentRenderer(entry)));
-        case 'longest':
-            return sortByKeyDesc(newestFirst, getCommentLength);
+            return sortByKey(newestFirst, highestFirst, (entry) => readReplyCount(getCommentRenderer(entry)));
+        case 'length':
+            return sortByKey(newestFirst, highestFirst, getCommentLength);
         default:
-            return newestFirst;
+            return reversed ? newestFirst.reverse() : newestFirst;
     }
 }
 
 /**
  * Order time-based results (chat, transcript) for a picked sort. Here "newest" means latest in the
  * stream first. The filter buttons' own "(Newest)" state shows these two sources from the start of
- * the video instead; that order is also what an unsupported sort keeps.
+ * the video instead; that order is also what an unsupported sort keeps, in both directions.
  */
 function sortTimedResults<T extends ICommentsFuseResult<any>>(
     list: T[],
-    mode: Exclude<SortMode, 'default'>,
+    { mode, reversed }: ResultSort,
     timeOf: (entry: T) => number,
     textOf: (entry: T) => unknown
 ): T[] {
-    if (mode !== 'newest' && mode !== 'longest') return sortByKeyDesc(list, (entry) => -timeOf(entry));
-
-    const latestFirst = sortByKeyDesc(list, timeOf);
-    return mode === 'newest' ? latestFirst : sortByKeyDesc(latestFirst, (entry) => countCharacters(textOf(entry)));
+    if (mode === 'length') {
+        const latestFirst = sortByKey(list, 'desc', timeOf);
+        return sortByKey(latestFirst, reversed ? 'asc' : 'desc', (entry) => countCharacters(textOf(entry)));
+    }
+    return sortByKey(list, mode === 'date' && !reversed ? 'desc' : 'asc', timeOf);
 }
 
 function getChatRenderer(entry: ICommentsFuseResult<ChatItem>): Record<string, any> | undefined {
@@ -138,25 +152,22 @@ function getChatRenderer(entry: ICommentsFuseResult<ChatItem>): Record<string, a
 
 export function sortChatResults(
     list: ICommentsFuseResult<ChatItem>[],
-    mode: Exclude<SortMode, 'default'>
+    sort: ResultSort
 ): ICommentsFuseResult<ChatItem>[] {
     return sortTimedResults(
         list,
-        mode,
+        sort,
         (entry) => Number(getChatRenderer(entry)?.timestampUsec) || entry.refIndex || 0,
         (entry) => getChatRenderer(entry)?.message?.fullText
     );
 }
 
-export function sortTranscriptResults(
-    list: ICommentsFuseResult[],
-    mode: Exclude<SortMode, 'default'>
-): ICommentsFuseResult[] {
+export function sortTranscriptResults(list: ICommentsFuseResult[], sort: ResultSort): ICommentsFuseResult[] {
     const cueOf = (entry: ICommentsFuseResult): any =>
         (entry.item as any)?.transcriptCueGroupRenderer?.cues?.[0]?.transcriptCueRenderer;
     return sortTimedResults(
         list,
-        mode,
+        sort,
         (entry) => Number(cueOf(entry)?.startOffsetMs) || 0,
         (entry) => cueOf(entry)?.cue?.simpleText
     );

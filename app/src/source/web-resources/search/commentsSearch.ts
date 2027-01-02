@@ -249,7 +249,8 @@ export function runSearchOnComments(
     const buttonStates: Record<string, SearchButtonState> = {};
     let resultSearch: ICommentsFuseResult[] = [];
 
-    const sortMode = context.sortMode ?? 'default';
+    /** Undefined while the dropdown is on Default. */
+    const pickedSort = context.sort?.mode === 'default' ? undefined : context.sort;
     const sortOptions = { preferPublishedAtOrder };
 
     const filterComments = (filter: FilterConfig): ICommentsFuseResult[] =>
@@ -270,7 +271,7 @@ export function runSearchOnComments(
             return order === 'oldest' ? byVideoTime.reverse() : byVideoTime;
         }
 
-        const sorted = sortComments(list, ensureSortOrder(order), sortOptions);
+        const sorted = sortComments(list, { mode: 'date', reversed: ensureSortOrder(order) === 'oldest' }, sortOptions);
         const useRelevance = order === undefined && trimmedQuery && (key === 'images' || key === 'links');
         return useRelevance ? searchWithinSubset(sorted, options, trimmedQuery) : sorted;
     };
@@ -278,9 +279,12 @@ export function runSearchOnComments(
     const sortableFilter = SORTABLE_FILTERS.find(({ param: key }) => param[key]);
 
     if (param.likes) {
-        resultSearch = sortComments(filterComments(createLikesFilter({})), 'likes');
+        resultSearch = sortComments(filterComments(createLikesFilter({})), { mode: 'likes', reversed: false });
     } else if (param.replied) {
-        resultSearch = sortComments(filterComments(createRepliesFilter({ min: 1 })), 'replies');
+        const replied = filterComments(createRepliesFilter({ min: 1 }));
+        resultSearch = pickedSort
+            ? sortComments(replied, pickedSort, sortOptions)
+            : sortComments(replied, { mode: 'replies', reversed: false });
     } else if (param.random) {
         if (trimmedQuery) {
             const subset = Array.from(matches ?? []);
@@ -302,9 +306,9 @@ export function runSearchOnComments(
         const { buttonId, title, label, filter } = sortableFilter;
         const filtered = filter ? filterComments(filter) : applyTextMatches(filterNewestFirst(comments) || [], matches);
 
-        if (sortMode !== 'default') {
+        if (pickedSort) {
             // The button keeps its own newest/oldest state for when the dropdown returns to Default.
-            resultSearch = sortComments(filtered, sortMode, sortOptions);
+            resultSearch = sortComments(filtered, pickedSort, sortOptions);
         } else if (filtered.length > 0) {
             resultSearch = sortByButton(filtered, sortableFilter);
             const order = ensureSortOrder(param.sortOrder ?? context.sortOrders.comments[buttonId]);
@@ -323,8 +327,8 @@ export function runSearchOnComments(
             }));
         }
 
-        if (sortMode !== 'default') {
-            resultSearch = sortComments(resultSearch, sortMode, sortOptions);
+        if (pickedSort) {
+            resultSearch = sortComments(resultSearch, pickedSort, sortOptions);
         }
     }
 

@@ -1166,6 +1166,11 @@ html[dark] #ycs-search-result::-webkit-scrollbar-thumb:hover {
 
 .ycs-sort {
   margin-right: 0;
+  white-space: nowrap;
+}
+
+.ycs-sort > button[hidden] {
+  display: none;
 }
 
 /* When first in the row, a line separates the dropdown from the filter buttons */
@@ -1196,7 +1201,7 @@ html[dark] .ycs-sort--divided::after {
   cursor: not-allowed;
 }
 
-.ycs-sort-overridden .ycs-icons {
+.ycs-sort-overridden > button .ycs-icons {
   display: none;
 }
 

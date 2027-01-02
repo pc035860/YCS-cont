@@ -68,7 +68,7 @@ Input events only update clear-text button visibility. Search refresh happens on
 
 ### 3) Filter model is single-select
 
-Only one `.ycs_btn_active` at a time. Re-clicking sortable filters toggles `newest/oldest`; re-clicking non-sortable filters re-runs search but does not toggle-off. While the sort dropdown is not on Default it owns the order, so re-clicks do not toggle (spec §13).
+Only one `.ycs_btn_active` at a time. Re-clicking sortable filters toggles `newest/oldest`; re-clicking non-sortable filters re-runs search but does not toggle-off. While the sort dropdown is not on Default it owns the order, and re-clicking the active filter removes it instead (spec §13).
 
 `.ycs_btn_active` is looked up document-wide to find the active filter. Never put it on anything else, including the sort dropdown (`.ycs-sort-btn--active`).
 

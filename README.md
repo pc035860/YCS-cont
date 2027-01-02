@@ -44,7 +44,7 @@ User-facing improvements added on top of the original YCS source (`sonigy/YCS`, 
 - **Instant Search** — searches via the YouTube Data API before the full comment archive finishes downloading, so you get results without waiting
 - Faster repeat searches through result caching
 - New filters: timestamp visualization, plus optional quick-jump buttons for chat and transcript
-- A sort dropdown (newest, oldest, video time, most liked, most replies, longest) that works with every filter and text search, e.g. image comments by likes
+- A sort dropdown (date, video time, likes, replies, length), in either direction, that works with every filter and text search, e.g. image comments by likes
 - Exact-match option for text highlighting
 - Timestamp comments can be sorted by video time instead of post time
 - A clear button on the search box, with clearing the text and clearing the filter kept as separate actions

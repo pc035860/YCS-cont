@@ -4,7 +4,7 @@ import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import {
     createSortDropdown,
-    describeSortButton,
+    describeSort,
     isSortModeAvailable,
     planSortSearch,
     resolveSortScope
@@ -20,7 +20,7 @@ import {
 } from '../src/source/web-resources/ui/filters';
 import type { FilterButtonSetting } from '../src/source/config/filterButtons';
 import type { SortDropdown, SortScope } from '../src/source/web-resources/features/sortDropdown';
-import type { SortMode } from '../src/source/web-resources/search/resultSort';
+import type { ResultSort, SortMode } from '../src/source/web-resources/search/resultSort';
 import type { IParamSearch } from '../src/source/utils/interfaces/i_types';
 
 const allScope: SortScope = { hasComments: true };
@@ -34,10 +34,10 @@ test('planSortSearch: re-runs the active filter or the text search', () => {
     }
 });
 
-test('planSortSearch: picking a sort leaves Likes / Replied for All', () => {
-    for (const filterParam of [{ likes: true }, { replied: true }]) {
-        assert.deepEqual(planSortSearch('longest', { filterParam, hasQuery: true }), { param: { sortFirst: true } });
-    }
+test('planSortSearch: a picked sort leaves Likes for All but keeps Replied', () => {
+    const plan = (filterParam: IParamSearch) => planSortSearch('length', { filterParam, hasQuery: true });
+    assert.deepEqual(plan({ likes: true }), { param: { sortFirst: true } });
+    assert.deepEqual(plan({ replied: true }), { param: { replied: true } });
 });
 
 test('planSortSearch: with no filter and no query a sort lists All, Default runs only to restore results', () => {
@@ -60,39 +60,73 @@ test('resolveSortScope: tells chat/transcript-only runs from runs with comments'
     assert.equal(resolveSortScope('all', 'images', found(0, 0)).hasComments, true);
 });
 
-test('describeSortButton: shows the sort in effect', () => {
-    assert.equal(describeSortButton('default', allScope).text, 'Sort: Default ▾');
-    assert.equal(describeSortButton('likes', allScope).text, 'Sort: Most liked ▾');
-    assert.equal(describeSortButton('likes', chatScope).text, 'Sort: By time (no likes here) ▾');
-    assert.equal(describeSortButton('replies', chatScope).text, 'Sort: By time (no replies here) ▾');
-    assert.equal(describeSortButton('longest', chatScope).text, 'Sort: Longest ▾');
-    for (const filter of ['random', 'timestampViz'] as const) {
-        const view = describeSortButton('likes', { filter, hasComments: true });
-        assert.equal(view.disabled, true);
-        assert.equal(view.text, 'Sort: Most liked ▾');
-    }
+const sortBy = (mode: SortMode, reversed = false): ResultSort => ({ mode, reversed });
+const textOf = (mode: SortMode, scope: SortScope): string => describeSort(sortBy(mode), scope).text;
+
+test('describeSort: shows the sort in effect', () => {
+    assert.equal(textOf('default', allScope), 'Sort: Default ▾');
+    assert.equal(textOf('likes', allScope), 'Sort: Likes ▾');
+    assert.equal(textOf('likes', chatScope), 'Sort: By time (no likes here) ▾');
+    assert.equal(textOf('replies', chatScope), 'Sort: By time (no replies here) ▾');
+    assert.equal(textOf('length', chatScope), 'Sort: Length ▾');
     assert.equal(isSortModeAvailable('likes', chatScope), false);
-    assert.equal(isSortModeAvailable('newest', chatScope), true);
+    assert.equal(isSortModeAvailable('date', chatScope), true);
 });
 
-test('Video time: available with the Time stamps filter, shown as Newest with any other', () => {
-    const text = (scope: SortScope): string => describeSortButton('videoTime', scope).text;
+test('describeSort: the direction button says the current order and what a click changes it to', () => {
+    const direction = (sort: ResultSort) => describeSort(sort, { filter: 'timestamp', hasComments: true }).direction;
+
+    assert.equal(direction(sortBy('default')), null);
+    assert.deepEqual(direction(sortBy('likes')), {
+        title: 'Most liked first. Click for least liked first',
+        reversed: false,
+        disabled: false
+    });
+    assert.deepEqual(direction(sortBy('likes', true)), {
+        title: 'Least liked first. Click for most liked first',
+        reversed: true,
+        disabled: false
+    });
+    assert.equal(direction(sortBy('date'))?.title, 'Newest first. Click for oldest first');
+    assert.equal(direction(sortBy('videoTime'))?.title, 'Earliest video time first. Click for latest video time first');
+    assert.equal(direction(sortBy('replies'))?.title, 'Most replies first. Click for fewest replies first');
+    assert.equal(direction(sortBy('length'))?.title, 'Longest first. Click for shortest first');
+});
+
+test('describeSort: Random and Stamp Dist disable both buttons', () => {
+    for (const filter of ['random', 'timestampViz'] as const) {
+        const view = describeSort(sortBy('likes', true), { filter, hasComments: true });
+        assert.equal(view.text, 'Sort: Likes ▾');
+        assert.deepEqual([view.disabled, view.direction?.disabled, view.direction?.reversed], [true, true, true]);
+        assert.equal(describeSort(sortBy('default'), { filter, hasComments: true }).direction, null);
+    }
+});
+
+test('describeSort: a substitute order cannot be reversed', () => {
+    const cases: Array<[SortMode, SortScope, string]> = [
+        ['likes', chatScope, 'From the start of the video'],
+        ['videoTime', { filter: 'timestamp', hasComments: false }, 'From the start of the video'],
+        ['videoTime', { filter: 'images', hasComments: true }, 'Newest first']
+    ];
+    for (const [mode, scope, title] of cases) {
+        assert.deepEqual(describeSort(sortBy(mode, true), scope).direction, { title, reversed: false, disabled: true });
+    }
+});
+
+test('Video time: available with the Time stamps filter, shown as Date with any other', () => {
     const withFilter = (filter?: SortScope['filter'], hasComments = true): SortScope => ({ filter, hasComments });
 
     assert.equal(isSortModeAvailable('videoTime', withFilter('timestamp')), true);
-    assert.equal(text(withFilter('timestamp')), 'Sort: Video time ▾');
+    assert.equal(textOf('videoTime', withFilter('timestamp')), 'Sort: Video time ▾');
 
-    for (const scope of [withFilter(), withFilter('images'), withFilter('likes'), withFilter('quickChat', false)]) {
+    for (const scope of [withFilter(), withFilter('images'), withFilter('replied'), withFilter('quickChat', false)]) {
         assert.equal(isSortModeAvailable('videoTime', scope), false);
-        assert.equal(text(scope), 'Sort: Newest (no video time here) ▾');
+        assert.equal(textOf('videoTime', scope), 'Sort: Date (no video time here) ▾');
     }
 
     // Time stamps found only in chat or transcript.
     assert.equal(isSortModeAvailable('videoTime', withFilter('timestamp', false)), false);
-    assert.equal(text(withFilter('timestamp', false)), 'Sort: By time ▾');
-
-    const random = describeSortButton('videoTime', withFilter('random'));
-    assert.deepEqual([random.text, random.disabled], ['Sort: Video time ▾', true]);
+    assert.equal(textOf('videoTime', withFilter('timestamp', false)), 'Sort: By time ▾');
 });
 
 /** A full stored list: the given ids enabled and in front, every other button off. */
@@ -107,6 +141,7 @@ interface Harness {
     document: Document;
     dropdown: SortDropdown;
     button: HTMLButtonElement;
+    directionButton: HTMLButtonElement;
     picked: SortMode[];
     disabledCalls(): number;
     setScope(scope: SortScope): void;
@@ -119,25 +154,31 @@ function withDropdown(run: (harness: Harness) => void): void {
     (globalThis as any).document = document;
     loadFilterButtons(buttons('ycs_sort_results', 'ycs_btn_links'));
 
-    let mode: SortMode = 'default';
+    let sort: ResultSort = { mode: 'default', reversed: false };
     let scope = allScope;
     const picked: SortMode[] = [];
     let disabledCount = 0;
     const dropdown = createSortDropdown({
-        getMode: () => mode,
+        getSort: () => sort,
         getShownScope: () => scope,
         getNextScope: () => scope,
         onSelect: (next) => {
             picked.push(next);
-            mode = next;
+            sort = { mode: next, reversed: false };
+            dropdown.sync();
+        },
+        onToggleDirection: () => {
+            sort = { ...sort, reversed: !sort.reversed };
             dropdown.sync();
         },
         onDisabled: () => {
             disabledCount += 1;
-            mode = 'default';
+            sort = { mode: 'default', reversed: false };
             dropdown.sync();
         },
-        closeAllDropdowns: () => undefined,
+        closeAllDropdowns: (except) => {
+            if (dropdown.menu !== except) dropdown.menu.classList.remove('show');
+        },
         setMenuVisibility: (menu, visible) => menu?.classList.toggle('show', visible)
     });
     dropdown.mount();
@@ -147,6 +188,7 @@ function withDropdown(run: (harness: Harness) => void): void {
             document,
             dropdown,
             button: document.getElementById('ycs_sort_results') as HTMLButtonElement,
+            directionButton: document.getElementById('ycs_sort_direction') as HTMLButtonElement,
             picked,
             disabledCalls: () => disabledCount,
             setScope: (next) => {
@@ -193,8 +235,14 @@ test('sort dropdown: takes its place from the button list and keeps its state wh
         dropdown.mount();
 
         const order = Array.from(document.querySelectorAll('#ycs-btn-panel button')).map(({ id }) => id);
-        assert.deepEqual(order, ['ycs_btn_links', SORT_BUTTON_ID, 'ycs_btn_random', 'ycs_btn_clear']);
-        assert.equal(button.textContent, 'Sort: Most liked ▾');
+        assert.deepEqual(order, [
+            'ycs_btn_links',
+            SORT_BUTTON_ID,
+            'ycs_sort_direction',
+            'ycs_btn_random',
+            'ycs_btn_clear'
+        ]);
+        assert.equal(button.textContent, 'Sort: Likes ▾');
         assert.equal(
             document.getElementById('ycs_btn_links')?.title,
             'Shows links in comments, replies, chat, video transcript'
@@ -274,6 +322,36 @@ test('sort dropdown: turning it off leaves no trace and drops a picked sort', ()
     });
 });
 
+test('sort dropdown: the direction button follows the picked sort', () => {
+    withDropdown(({ document, dropdown, button, directionButton, setScope }) => {
+        const pick = (mode: SortMode): void => {
+            button.click();
+            dropdown.menu.querySelector<HTMLElement>(`[data-value="${mode}"]`)?.click();
+        };
+        const isUp = (): boolean => directionButton.querySelector('.bi-sort-up') !== null;
+        assert.equal(directionButton.hidden, true);
+
+        pick('likes');
+        assert.deepEqual([directionButton.hidden, isUp()], [false, false]);
+        assert.equal(button.nextElementSibling, directionButton);
+
+        button.click();
+        directionButton.click();
+        assert.equal(isUp(), true);
+        assert.equal(directionButton.getAttribute('aria-label'), 'Least liked first. Click for most liked first');
+        assert.equal(dropdown.menu.classList.contains('show'), false);
+
+        setScope({ filter: 'random', hasComments: true });
+        dropdown.sync();
+        assert.equal(directionButton.disabled, true);
+
+        setScope(allScope);
+        pick('default');
+        assert.equal(directionButton.hidden, true);
+        assert.equal(document.querySelectorAll('#ycs_sort_direction').length, 1);
+    });
+});
+
 test('sort dropdown: hides button directions while a sort is picked and restores them on Default', () => {
     withDropdown(({ document, dropdown, button }) => {
         const panel = document.getElementById('ycs-btn-panel') as HTMLElement;
@@ -284,7 +362,7 @@ test('sort dropdown: hides button directions while a sort is picked and restores
             dropdown.menu.querySelector<HTMLElement>(`[data-value="${mode}"]`)?.click();
         };
 
-        pick('longest');
+        pick('length');
         assert.ok(panel.classList.contains('ycs-sort-overridden'));
         assert.equal(links.title, 'Shows links in comments, replies, chat, video transcript');
 
@@ -324,7 +402,7 @@ test('sort dropdown: arrow keys, Enter and Escape', () => {
         press('ArrowDown');
         press('ArrowDown');
         press('Enter');
-        assert.deepEqual(picked, ['newest']);
+        assert.deepEqual(picked, ['date']);
         assert.equal(document.activeElement, button);
 
         press(' ');
@@ -333,34 +411,83 @@ test('sort dropdown: arrow keys, Enter and Escape', () => {
         assert.equal(dropdown.menu.classList.contains('show'), false);
 
         press('ArrowUp');
-        assert.equal((document.activeElement as HTMLElement).dataset.value, 'longest');
+        assert.equal((document.activeElement as HTMLElement).dataset.value, 'length');
         press('Escape');
         assert.equal(dropdown.menu.classList.contains('show'), false);
-        assert.deepEqual(picked, ['newest']);
+        assert.deepEqual(picked, ['date']);
     });
 });
 
-test('filter buttons: re-clicking the active filter flips its direction only on Default', () => {
-    const dom = new JSDOM('<button id="ycs_btn_links" data-sort="newest">Links</button>');
-    (globalThis as any).document = dom.window.document;
+test('sort dropdown: Enter and Space turn the direction around, arrow keys leave the menu closed', () => {
+    withDropdown(({ dropdown, button, directionButton, press }) => {
+        button.click();
+        dropdown.menu.querySelector<HTMLElement>('[data-value="date"]')?.click();
+        const isUp = (): boolean => directionButton.querySelector('.bi-sort-up') !== null;
+
+        directionButton.focus();
+        press('Enter');
+        assert.equal(isUp(), true);
+        press(' ');
+        assert.equal(isUp(), false);
+        press('ArrowDown');
+        assert.equal(dropdown.menu.classList.contains('show'), false);
+    });
+});
+
+test('filter buttons: re-clicking the active filter flips it on Default and removes it under a picked sort', () => {
+    const configs = FILTER_BUTTONS.filter(({ param }) =>
+        ['links', 'replied', 'random', 'timestampViz', 'sortFirst'].includes(param)
+    );
+    const dom = new JSDOM(configs.map(({ elementId }) => `<button id="${elementId}">x</button>`).join(''));
+    const { document } = dom.window;
+    (globalThis as any).document = document;
 
     try {
-        let overridden = true;
-        const orders: Array<string | undefined> = [];
+        let overridden = false;
+        let removed = 0;
+        const searches: IParamSearch[] = [];
         registerFilterButtons({
             state: { get: createState, set: () => undefined },
-            executeSearch: (param) => orders.push(param.sortOrder),
-            setActiveFilter: (_param, element) => element?.classList.add('ycs_btn_active'),
+            executeSearch: (param) => searches.push(param),
+            setActiveFilter: (_param, element) => {
+                document.querySelector('.ycs_btn_active')?.classList.remove('ycs_btn_active');
+                element?.classList.add('ycs_btn_active');
+            },
             isSortOverridden: () => overridden,
-            buttonConfigs: [{ elementId: 'ycs_btn_links', param: 'links', supportsSort: true }]
+            removeFilter: () => {
+                removed += 1;
+            },
+            buttonConfigs: configs
         });
-        const links = dom.window.document.getElementById('ycs_btn_links') as HTMLElement;
+        const click = (id: string): void => document.getElementById(id)?.click();
 
-        links.click();
-        links.click();
-        overridden = false;
-        links.click();
-        assert.deepEqual(orders, ['newest', 'newest', 'oldest']);
+        click('ycs_btn_links');
+        click('ycs_btn_links');
+        assert.deepEqual(
+            searches.map(({ sortOrder }) => sortOrder),
+            ['newest', 'oldest']
+        );
+        click('ycs_btn_replied_comments');
+        click('ycs_btn_replied_comments');
+        assert.equal(removed, 0);
+
+        overridden = true;
+        for (const id of ['ycs_btn_links', 'ycs_btn_replied_comments']) {
+            const before = removed;
+            click(id);
+            assert.equal(removed, before, 'the first click applies the filter');
+            searches.length = 0;
+            click(id);
+            assert.equal(removed, before + 1);
+            assert.equal(searches.length, 0);
+        }
+        for (const id of ['ycs_btn_random', 'ycs_btn_timestamp_viz', 'ycs_btn_sort_first']) {
+            click(id);
+            click(id);
+        }
+        assert.equal(removed, 2);
+        assert.equal(searches.length, 6);
+        assert.equal(document.getElementById('ycs_btn_links')?.dataset.sort, 'oldest', 'its direction is kept');
     } finally {
         delete (globalThis as any).document;
     }

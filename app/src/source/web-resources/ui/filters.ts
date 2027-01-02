@@ -32,6 +32,9 @@ export const FILTER_BUTTONS: FilterButtonConfig[] = [
     { elementId: 'ycs_btn_quick_transcript', param: 'quickTranscript', supportsSort: true, searchType: 'video' }
 ];
 
+/** Re-clicking these never removes them: a new random pick, the chart, and All, which filters nothing out. */
+const KEPT_ON_RECLICK: FilterParamKey[] = ['random', 'timestampViz', 'sortFirst'];
+
 export interface RegisterFilterButtonsOptions {
     state: {
         get(): WebResourcesState;
@@ -41,6 +44,8 @@ export interface RegisterFilterButtonsOptions {
     setActiveFilter(param: FilterParamKey | null, element?: HTMLElement): void;
     /** True while the Sort dropdown decides the order, so re-clicking a filter must not flip its arrow. */
     isSortOverridden(): boolean;
+    /** Drop the active filter but keep the picked sort: what re-clicking it does while the sort is overridden. */
+    removeFilter(): void;
     buttonConfigs: FilterButtonConfig[];
 }
 
@@ -154,6 +159,7 @@ export function registerFilterButtons({
     executeSearch,
     setActiveFilter,
     isSortOverridden,
+    removeFilter,
     buttonConfigs
 }: RegisterFilterButtonsOptions): FilterButtonRegistry {
     const codeToId = buttonConfigs.reduce<Record<FilterParamKey, string>>(
@@ -197,6 +203,12 @@ export function registerFilterButtons({
             try {
                 const currentTarget = event.currentTarget as HTMLElement;
                 const wasActive = currentTarget.classList.contains('ycs_btn_active');
+
+                if (wasActive && isSortOverridden() && !KEPT_ON_RECLICK.includes(config.param)) {
+                    removeFilter();
+                    return;
+                }
+
                 const sortOrder = toggleFilter(currentTarget, !!config.supportsSort, wasActive && !isSortOverridden());
 
                 setActiveFilter(config.param, currentTarget);
